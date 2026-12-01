@@ -1,0 +1,3 @@
+# Logins whose approving review, or label tech-approved, counts as the tech go on a UI PR
+# (tools/merge-pr.sh of the workspace repo). Read on the PR's BASE branch. One GitHub login per line.
+yanndemel

@@ -1,0 +1,4 @@
+# Logins whose label business-approved counts as the business go on a UI PR (tools/merge-pr.sh
+# of the workspace repo). Read on the PR's BASE branch: a PR cannot add a login to the list it is
+# checked against. One GitHub login per line.
+yanndemel
