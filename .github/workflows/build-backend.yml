@@ -15,13 +15,23 @@ on:
       - 'openfilz-web/**'
       - '*.md'
       - '**/*.md'
-  # Build and test every pull request. PRs from forks get no secrets, so every
-  # step that needs one or writes anywhere only runs on push.
-  # No paths-ignore here, unlike push: the "build" check is what a merge waits for
-  # (it must be green on the PR's last commit), and a PR this workflow skipped would
-  # never get that check, so a documentation-only PR could not be merged.
+  # Build and test every pull request that needs it. PRs from forks get no secrets, so
+  # every step that needs one or writes anywhere only runs on push.
+  # A PR whose files are all docs starts no run at all (tools/merge-pr.sh merges a PR
+  # with no workflow run on its head). Otherwise the "need" step of each job decides
+  # from the diff since the PR's last green run (ci/gate-needed.sh): a job with nothing
+  # to do passes in seconds, so the "build" check a merge waits for is still green.
   pull_request:
     branches: [ "develop", "main" ]
+    paths:
+      - '**'
+      - '!**/*.md'
+      - '!.claude/**'
+      - '!**/docs/**/*.png'
+      - '!**/docs/**/*.jpg'
+      - '!**/docs/**/*.svg'
+      - '**/src/**'
+
 
 # A new commit on a PR cancels the previous run of that PR. Pushes keep a group
 # of their own (run id), so they run exactly as before.
@@ -32,6 +42,7 @@ concurrency:
 # The badge push uses the release app token, not GITHUB_TOKEN
 permissions:
   contents: read
+  actions: read   # ci/gate-needed.sh reads this workflow's earlier runs of the PR
 
 jobs:
   build:
@@ -49,8 +60,25 @@ jobs:
         with:
           token: ${{ steps.app-token.outputs.token || github.token }}
           persist-credentials: false
+          fetch-depth: 0   # ci/gate-needed.sh diffs against the PR's last green commit
+
+      # Pull requests only: skips Maven and the SDK tests when nothing since the PR's last green
+      # "build" reaches them (docs, deploy/, examples/, other workflows). The job then passes in
+      # seconds, so tools/merge-pr.sh still finds its gate green. A push to develop always builds.
+      - name: Does the change need the build?
+        id: need
+        # Any failure here runs the checks: only an explicit run=false skips them.
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          bash ci/gate-needed.sh build --skip '\.md$|^docs/|^examples/|^\.claude/|^\.vscode/|^LICENSE$|^changelog\.mustache$|^deploy/(helm|docker-compose)/|^deploy/check-env-wiring\.py$|^\.github/workflows/(build-keycloak|build-minio|check-minio-release|release-backend|security-scan)\.yml$'
 
       - name: Set up JDK 25
+        if: steps.need.outputs.run != 'false'
         uses: actions/setup-java@v5
         with:
           java-version: '25'
@@ -58,7 +86,7 @@ jobs:
           cache: maven
 
       - name: Configure Git Credentials
-        if: github.event_name == 'push'
+        if: (github.event_name == 'push') && steps.need.outputs.run != 'false'
         run: |
           git config --global user.name "maven-release-bot[bot]"
           git config --global user.email "maven-release-bot[bot]@users.noreply.github.com"
@@ -66,6 +94,7 @@ jobs:
           echo "https://x-access-token:${{ steps.app-token.outputs.token }}@github.com" > ~/.git-credentials
 
       - uses: s4u/maven-settings-action@v4.0.0
+        if: steps.need.outputs.run != 'false'
         with:
           servers: |
             [{
@@ -82,6 +111,7 @@ jobs:
             }]
 
       - name: Cache Maven packages
+        if: steps.need.outputs.run != 'false'
         uses: actions/cache@v5
         with:
           path: ~/.m2/repository
@@ -92,6 +122,7 @@ jobs:
       # TransformersEmbeddingIT loads the in-process embedding model (nomic-embed-text-v1.5, ~140 MB
       # from Hugging Face) into ~/.openfilz/onnx-cache: keep it between runs
       - name: Cache the in-process embedding model
+        if: steps.need.outputs.run != 'false'
         uses: actions/cache@v5
         with:
           path: ~/.openfilz/onnx-cache
@@ -102,6 +133,7 @@ jobs:
       # when it isn't on ghcr yet, build it here so the MinIO ITs don't race the publish
       # (Testcontainers only pulls an image that is missing locally)
       - name: Ensure the MinIO test image exists
+        if: steps.need.outputs.run != 'false'
         run: |
           MINIO_REF=$(grep -oP '^ARG MINIO_REF=\K\S+' deploy/docker/minio/Dockerfile)
           IMAGE="ghcr.io/openfilz/minio:$MINIO_REF"
@@ -113,25 +145,30 @@ jobs:
           fi
 
       - name: Build with Maven
+        if: steps.need.outputs.run != 'false'
         run: mvn -Dmaven.wagon.http.retryHandler.count=3 -B clean install --file pom.xml
 
       # ──── Non-Java SDK Sample Tests ────────────────────────────────
       - name: Setup Node.js for TypeScript SDK tests
+        if: steps.need.outputs.run != 'false'
         uses: actions/setup-node@v4
         with:
           node-version: '20'
 
       - name: Setup Python for Python SDK tests
+        if: steps.need.outputs.run != 'false'
         uses: actions/setup-python@v5
         with:
           python-version: '3.x'
 
       - name: Setup .NET for C# SDK tests
+        if: steps.need.outputs.run != 'false'
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
 
       - name: Start PostgreSQL for SDK sample tests
+        if: steps.need.outputs.run != 'false'
         run: |
           docker run -d --name sdk-test-pg -p 15432:5432 \
             -e POSTGRES_DB=sdk_test_db -e POSTGRES_USER=sdk_user \
@@ -139,6 +176,7 @@ jobs:
           until docker exec sdk-test-pg pg_isready -U sdk_user; do sleep 1; done
 
       - name: Start OpenFilz API for SDK sample tests
+        if: steps.need.outputs.run != 'false'
         run: |
           java -jar openfilz-api/target/openfilz-api-*-exec.jar \
             --server.port=18081 \
@@ -161,6 +199,7 @@ jobs:
           done
 
       - name: Test TypeScript SDK samples
+        if: steps.need.outputs.run != 'false'
         run: |
           cd openfilz-sdk/openfilz-sdk-typescript/target/generated-sdk/typescript
           npm install
@@ -169,6 +208,7 @@ jobs:
           OPENFILZ_API_URL=http://localhost:18081 npm test
 
       - name: Test Python SDK samples
+        if: steps.need.outputs.run != 'false'
         run: |
           cd openfilz-sdk/openfilz-sdk-python/samples
           pip install -r requirements.txt
@@ -176,17 +216,19 @@ jobs:
           OPENFILZ_API_URL=http://localhost:18081 pytest -v
 
       - name: Test C# SDK samples
+        if: steps.need.outputs.run != 'false'
         run: |
           cd openfilz-sdk/openfilz-sdk-csharp/samples
           OPENFILZ_API_URL=http://localhost:18081 dotnet test --verbosity normal
 
       - name: Cleanup SDK test infrastructure
-        if: always()
+        if: (always()) && steps.need.outputs.run != 'false'
         run: |
           if [ -f /tmp/openfilz-api.pid ]; then kill $(cat /tmp/openfilz-api.pid) 2>/dev/null || true; fi
           docker rm -f sdk-test-pg 2>/dev/null || true
 
       - name: Generate JaCoCo Badge
+        if: steps.need.outputs.run != 'false'
         id: jacoco-badge
         uses: cicirello/jacoco-badge-generator@v2
         with:
@@ -195,12 +237,13 @@ jobs:
             openfilz-api/target/jacoco/jacoco.csv
 
       - name: Log coverage percentage
+        if: steps.need.outputs.run != 'false'
         run: |
           echo "coverage = ${{ steps.jacoco.outputs.coverage }}"
           echo "branches = ${{ steps.jacoco.outputs.branches }}"
 
       - name: Commit and push
-        if: github.event_name == 'push'
+        if: (github.event_name == 'push') && steps.need.outputs.run != 'false'
         run: |
           cd .github/badges
           if [[ `git status --porcelain *.svg` ]]; then
@@ -210,6 +253,7 @@ jobs:
           fi
 
       - name: Upload Report
+        if: steps.need.outputs.run != 'false'
         uses: 'actions/upload-artifact@v7'
         with:
           name: jacoco-report
@@ -217,7 +261,7 @@ jobs:
 
       - name: Add coverage to PR
         id: jacoco
-        if: github.event_name == 'push'
+        if: (github.event_name == 'push') && steps.need.outputs.run != 'false'
         uses: madrapps/jacoco-report@v1.7.2
         with:
           paths: |
@@ -227,7 +271,7 @@ jobs:
           min-coverage-changed-files: 60
 
       - name: Cleanup credentials
-        if: always()
+        if: (always()) && steps.need.outputs.run != 'false'
         run: |
           rm -f ~/.git-credentials
           git config --global --unset credential.helper || true
@@ -240,10 +284,27 @@ jobs:
     if: github.actor != 'maven-release-bot' && github.actor != 'maven-release-bot[bot]'
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0   # ci/gate-needed.sh diffs against the PR's last green commit
+
+      # Pull requests only: lints the charts when they (or this workflow) changed.
+      - name: Did the charts change?
+        id: need
+        # Any failure here runs the checks: only an explicit run=false skips them.
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: bash ci/gate-needed.sh helm-charts --only '^deploy/helm/|^\.github/workflows/build-backend\.yml$'
 
       - uses: azure/setup-helm@v4
+        if: steps.need.outputs.run != 'false'
 
       - name: Lint and render charts
+        if: steps.need.outputs.run != 'false'
         run: |
           set -euo pipefail
           # openfilz-web is resolved from ghcr (the chart lives in the

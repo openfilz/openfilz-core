@@ -12,11 +12,36 @@ name: Security scan
 # runs only: a pull request cannot change an image that is already published, so there they are
 # reported without blocking. build-keycloak.yml rebuilds the Keycloak image weekly for that reason.
 
+# A pull request or a push scans only when it changes what Trivy reads (a manifest, a Dockerfile,
+# an image built here, this workflow): anything else cannot add a vulnerability, and the daily run
+# still catches advisories published since.
 on:
   pull_request:
     branches: [ "develop", "main" ]
+    paths:
+      - '**/pom.xml'
+      - '**/package.json'
+      - '**/package-lock.json'
+      - '**/requirements*.txt'
+      - '**/pyproject.toml'
+      - '**/*.csproj'
+      - '**/Dockerfile*'
+      - 'deploy/docker/**'
+      - 'deploy/docker-compose/dokploy/keycloak/**'
+      - '.github/workflows/security-scan.yml'
   push:
     branches: [ "develop" ]
+    paths:
+      - '**/pom.xml'
+      - '**/package.json'
+      - '**/package-lock.json'
+      - '**/requirements*.txt'
+      - '**/pyproject.toml'
+      - '**/*.csproj'
+      - '**/Dockerfile*'
+      - 'deploy/docker/**'
+      - 'deploy/docker-compose/dokploy/keycloak/**'
+      - '.github/workflows/security-scan.yml'
   schedule:
     - cron: '17 5 * * *'
   workflow_dispatch:
