@@ -64,3 +64,107 @@ jobs:
         run: |
           docker run --rm --platform linux/arm64 ghcr.io/openfilz/minio:${{ steps.version.outputs.minio_ref }} --version
           docker buildx imagetools inspect ghcr.io/openfilz/minio:${{ steps.version.outputs.minio_ref }}
+
+  # Once develop publishes a new tag, open the openfilz-enterprise PR that points every EE
+  # reference (ITs, dokploy compose, customer compose template, k3s charts, scripts, docs) at it.
+  # The image exists by then, so the EE PR can be tested and merged straight away.
+  bump-enterprise:
+    needs: docker
+    if: github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-latest
+    # No package rights here: this job only reads this repository; openfilz-enterprise is
+    # written through the app token below.
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: core
+          persist-credentials: false
+
+      # Scoped to openfilz-enterprise, and to what the job needs there: push the bump branch,
+      # open and close pull requests.
+      - uses: actions/create-github-app-token@v2
+        id: app-token
+        with:
+          app-id: ${{ secrets.RELEASE_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_PRIVATE_KEY }}
+          owner: openfilz
+          repositories: openfilz-enterprise
+          permission-contents: write
+          permission-pull-requests: write
+
+      - uses: actions/checkout@v6
+        with:
+          repository: openfilz/openfilz-enterprise
+          ref: develop
+          path: ee
+          token: ${{ steps.app-token.outputs.token }}
+
+      - name: Open the openfilz-enterprise bump PR
+        working-directory: ee
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          CORE_PR_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          TAG='RELEASE\.[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}Z'
+          NEW=$(grep -oP '^ARG MINIO_REF=\K\S+' ../core/deploy/docker/minio/Dockerfile)
+          [[ "$NEW" =~ ^$TAG$ ]] || { echo "::error::MINIO_REF is not a release tag: $NEW"; exit 1; }
+          # Every tag EE pins that is older than the one just published.
+          OLD_TAGS=$(git grep -I -h -o -E "ghcr\.io/openfilz/minio:$TAG" -- . ':(exclude)CHANGELOG.md' ':(exclude)**/CHANGELOG.md' ':(exclude)core' \
+            | sed 's/.*://' | LC_ALL=C sort -u | awk -v new="$NEW" '$0 < new' || true)
+          if [ -z "$OLD_TAGS" ]; then
+            echo "openfilz-enterprise already on $NEW"; exit 0
+          fi
+
+          BRANCH="chore/minio-$(echo "$NEW" | cut -c9-18)"
+          if git ls-remote --exit-code --heads origin "$BRANCH" > /dev/null; then
+            echo "$BRANCH already exists in openfilz-enterprise"; exit 0
+          fi
+
+          # Everything the PR text needs is read before the push, so that only the PR creation
+          # itself can fail once the branch is on the remote.
+          CORE_PR=$(gh pr list -R openfilz/openfilz-core --state merged --search "$CORE_PR_SHA" --json number --jq '.[0].number // empty' || true)
+
+          git config user.name "maven-release-bot[bot]"
+          git config user.email "maven-release-bot[bot]@users.noreply.github.com"
+          git switch -c "$BRANCH"
+          FILES_LIST=$(mktemp)
+          for old in $OLD_TAGS; do
+            ../core/.github/scripts/bump-minio-refs.sh "$old" "$NEW" >> "$FILES_LIST"
+          done
+          FILES=$(LC_ALL=C sort -u "$FILES_LIST")
+          git commit -qam "chore(minio): bump to ghcr.io/openfilz/minio:$NEW"
+
+          BODY_FILE=$(mktemp)
+          {
+            if [ -n "$CORE_PR" ]; then
+              echo "EE half of openfilz/openfilz-core#$CORE_PR."
+            else
+              echo "EE half of the openfilz-core MinIO bump ($CORE_PR_SHA)."
+            fi
+            echo
+            echo "Points every EE reference at \`ghcr.io/openfilz/minio:$NEW\` (was: $(echo $OLD_TAGS | sed 's/ /, /g')), which *Build & Push MinIO image* has just published:"
+            echo
+            echo "$FILES" | sed 's/^/- `/; s/$/`/'
+            echo
+            echo "No core gitlink change. \`CHANGELOG.md\` history entries left as they are."
+            echo
+            echo "Opened by openfilz-core's *Build & Push MinIO image*."
+          } > "$BODY_FILE"
+
+          git push -q origin "$BRANCH"
+          # A branch left without a PR would make every later run stop at "already exists".
+          if ! gh pr create --base develop --head "$BRANCH" --title "chore(minio): bump to ghcr.io/openfilz/minio:$NEW" --body-file "$BODY_FILE"; then
+            git push -q origin --delete "$BRANCH"
+            exit 1
+          fi
+
+          # Now that the new PR is open, close the older EE bump PRs it supersedes. Only branches
+          # of openfilz-enterprise named chore/minio-<date>.
+          gh pr list --base develop --state open --json number,headRefName,isCrossRepository \
+            --jq ".[] | select(.isCrossRepository | not) | select(.headRefName | test(\"^chore/minio-[0-9]{4}-[0-9]{2}-[0-9]{2}\$\")) | select(.headRefName < \"$BRANCH\") | .number" \
+            | while read -r n; do
+                gh pr close "$n" --delete-branch --comment "Superseded by the bump to \`$NEW\`." || true
+              done
