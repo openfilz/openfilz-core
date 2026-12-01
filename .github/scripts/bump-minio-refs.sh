@@ -7,7 +7,8 @@
 # deploy/docker/minio/Dockerfile + the ghcr.io/openfilz/minio:<tag> references) and
 # .github/workflows/build-minio.yml (openfilz-enterprise references, once the image is published).
 # CHANGELOG.md keeps its history; the EE `core` submodule is left to its own repository.
-# Prints the files it changed; exits 1 when the old tag is not found anywhere.
+# Binary files are skipped. Prints the files it changed; exits 1 when the old tag is not found
+# anywhere, 2 when an argument is not a MinIO release tag.
 set -euo pipefail
 
 OLD="${1:?old tag}"
@@ -20,7 +21,7 @@ for tag in "$OLD" "$NEW"; do
 done
 
 cd "$DIR"
-mapfile -t FILES < <(git grep -l -F "$OLD" -- . ':(exclude)CHANGELOG.md' ':(exclude)**/CHANGELOG.md' ':(exclude)core' || true)
+mapfile -t FILES < <(git grep -I -l -F "$OLD" -- . ':(exclude)CHANGELOG.md' ':(exclude)**/CHANGELOG.md' ':(exclude)core' || true)
 if [ "${#FILES[@]}" -eq 0 ]; then
   echo "$OLD not found in $(pwd)" >&2
   exit 1

@@ -8,8 +8,13 @@ name: Check MinIO release
 # Merging it runs build-minio.yml, which publishes the image and then opens the matching
 # openfilz-enterprise PR. The PR is opened by the maven-release-bot GitHub App
 # (RELEASE_CLIENT_ID / RELEASE_PRIVATE_KEY), so it is not limited by the GITHUB_TOKEN rules.
-# An older bump PR still open is closed as superseded; open legacy "MinIO image: bump to"
-# issues are closed by the PR.
+# Once the new PR is open, an older bump PR still open is closed as superseded; open legacy
+# "MinIO image: bump to" issues (opened by the former version of this workflow) are closed by
+# the PR. A bump branch that already exists is left alone: closing a bump PR without deleting
+# its branch skips that release.
+#
+# The schedule runs the copy of this file on the default branch (main); to run the develop copy,
+# start it by hand and pick develop.
 on:
   schedule:
     - cron: "17 6 * * *"
@@ -26,11 +31,14 @@ jobs:
   check:
     runs-on: ubuntu-latest
     steps:
+      # Only what the job needs: push the bump branch, open and close pull requests.
       - uses: actions/create-github-app-token@v2
         id: app-token
         with:
           app-id: ${{ secrets.RELEASE_CLIENT_ID }}
           private-key: ${{ secrets.RELEASE_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
 
       - uses: actions/checkout@v6
         with:
@@ -42,40 +50,38 @@ jobs:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
           set -euo pipefail
+          TAG_RE='^RELEASE\.[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}Z$'
           CURRENT=$(grep -oP '^ARG MINIO_REF=\K\S+' deploy/docker/minio/Dockerfile)
+          # The tag names come from another repository: only plain release tags are considered
+          # (no hotfix or other suffix), so nothing else reaches the branch name, jq or the PR text.
           LATEST=$(git ls-remote --tags --refs https://github.com/chainguard-forks/minio 'RELEASE.*' \
-            | awk -F/ '{print $3}' | sort | tail -n 1)
+            | awk -F/ '{print $3}' | { grep -E "$TAG_RE" || true; } | LC_ALL=C sort | tail -n 1)
           echo "pinned: $CURRENT - latest: $LATEST"
-          if [ -z "$LATEST" ] || [ "$(printf '%s\n%s\n' "$CURRENT" "$LATEST" | sort | tail -n 1)" = "$CURRENT" ]; then
+          [[ "$CURRENT" =~ $TAG_RE ]] || { echo "::error::MINIO_REF is not a release tag: $CURRENT"; exit 1; }
+          [ -n "$LATEST" ] || { echo "::error::no release tag found in chainguard-forks/minio"; exit 1; }
+          if [[ ! "$LATEST" > "$CURRENT" ]]; then
             echo "Up to date"; exit 0
           fi
 
           BRANCH="chore/minio-$(echo "$LATEST" | cut -c9-18)"
-          TITLE="chore(minio): bump to $LATEST"
-
-          # Close older bump PRs this one supersedes (their branch is deleted with them).
-          gh pr list --base develop --state open --json number,headRefName \
-            --jq ".[] | select(.headRefName | startswith(\"chore/minio-\")) | select(.headRefName != \"$BRANCH\") | .number" \
-            | while read -r n; do
-                gh pr close "$n" --delete-branch --comment "Superseded by the bump to \`$LATEST\`."
-              done
-
           if git ls-remote --exit-code --heads origin "$BRANCH" > /dev/null; then
             echo "$BRANCH already exists"; exit 0
           fi
+
+          # Everything the PR text needs is read before the push, so that only the PR creation
+          # itself can fail once the branch is on the remote.
+          CLOSES=$(gh issue list --state open --search '"MinIO image: bump to" in:title author:app/github-actions' \
+            --json number --jq '.[].number' | sed 's/^/Closes #/' || true)
 
           git config user.name "maven-release-bot[bot]"
           git config user.email "maven-release-bot[bot]@users.noreply.github.com"
           git switch -c "$BRANCH"
           FILES=$(.github/scripts/bump-minio-refs.sh "$CURRENT" "$LATEST")
           git commit -qam "chore(minio): bump to $LATEST"
-          git push -q origin "$BRANCH"
 
-          CLOSES=$(gh issue list --state open --search '"MinIO image: bump to" in:title' --json number \
-            --jq '.[].number' | sed 's/^/Closes #/')
           BODY_FILE=$(mktemp)
           {
-            [ -n "$CLOSES" ] && printf '%s\n\n' "$CLOSES"
+            if [ -n "$CLOSES" ]; then printf '%s\n\n' "$CLOSES"; fi
             echo "Bumps MinIO from \`$CURRENT\` to chainguard-forks/minio \`$LATEST\` ([release notes](https://github.com/chainguard-forks/minio/releases/tag/$LATEST))."
             echo
             echo "Files:"
@@ -85,4 +91,18 @@ jobs:
             echo
             echo "Opened by *Check MinIO release*."
           } > "$BODY_FILE"
-          gh pr create --base develop --head "$BRANCH" --title "$TITLE" --body-file "$BODY_FILE"
+
+          git push -q origin "$BRANCH"
+          # A branch left without a PR would make every later run stop at "already exists".
+          if ! gh pr create --base develop --head "$BRANCH" --title "chore(minio): bump to $LATEST" --body-file "$BODY_FILE"; then
+            git push -q origin --delete "$BRANCH"
+            exit 1
+          fi
+
+          # Now that the new PR is open, close the older bump PRs it supersedes (their branch is
+          # deleted with them). Only branches of this repository named chore/minio-<date>.
+          gh pr list --base develop --state open --json number,headRefName,isCrossRepository \
+            --jq ".[] | select(.isCrossRepository | not) | select(.headRefName | test(\"^chore/minio-[0-9]{4}-[0-9]{2}-[0-9]{2}\$\")) | select(.headRefName < \"$BRANCH\") | .number" \
+            | while read -r n; do
+                gh pr close "$n" --delete-branch --comment "Superseded by the bump to \`$LATEST\`." || true
+              done
