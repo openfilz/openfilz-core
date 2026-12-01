@@ -64,3 +64,83 @@ jobs:
         run: |
           docker run --rm --platform linux/arm64 ghcr.io/openfilz/minio:${{ steps.version.outputs.minio_ref }} --version
           docker buildx imagetools inspect ghcr.io/openfilz/minio:${{ steps.version.outputs.minio_ref }}
+
+  # Once develop publishes a new tag, open the openfilz-enterprise PR that points every EE
+  # reference (ITs, dokploy compose, customer compose template, k3s charts, scripts, docs) at it.
+  # The image exists by then, so the EE PR can be tested and merged straight away.
+  bump-enterprise:
+    needs: docker
+    if: github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: core
+
+      - uses: actions/create-github-app-token@v2
+        id: app-token
+        with:
+          app-id: ${{ secrets.RELEASE_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_PRIVATE_KEY }}
+          owner: openfilz
+          repositories: openfilz-enterprise
+
+      - uses: actions/checkout@v6
+        with:
+          repository: openfilz/openfilz-enterprise
+          ref: develop
+          path: ee
+          token: ${{ steps.app-token.outputs.token }}
+
+      - name: Open the openfilz-enterprise bump PR
+        working-directory: ee
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          CORE_PR_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          NEW=$(grep -oP '^ARG MINIO_REF=\K\S+' ../core/deploy/docker/minio/Dockerfile)
+          # Every tag EE pins that is older than the one just published.
+          OLD_TAGS=$(git grep -h -o -E 'ghcr\.io/openfilz/minio:RELEASE\.[0-9TZ-]+' -- . ':(exclude)CHANGELOG.md' ':(exclude)core' \
+            | sed 's/.*://' | sort -u | awk -v new="$NEW" '$0 < new')
+          if [ -z "$OLD_TAGS" ]; then
+            echo "openfilz-enterprise already on $NEW"; exit 0
+          fi
+
+          BRANCH="chore/minio-$(echo "$NEW" | cut -c9-18)"
+          if git ls-remote --exit-code --heads origin "$BRANCH" > /dev/null; then
+            echo "$BRANCH already exists in openfilz-enterprise"; exit 0
+          fi
+
+          # Close older EE bump PRs this one supersedes.
+          gh pr list --base develop --state open --json number,headRefName \
+            --jq ".[] | select(.headRefName | startswith(\"chore/minio-\")) | .number" \
+            | while read -r n; do
+                gh pr close "$n" --delete-branch --comment "Superseded by the bump to \`$NEW\`."
+              done
+
+          git config user.name "maven-release-bot[bot]"
+          git config user.email "maven-release-bot[bot]@users.noreply.github.com"
+          git switch -c "$BRANCH"
+          FILES=$(for old in $OLD_TAGS; do ../core/.github/scripts/bump-minio-refs.sh "$old" "$NEW"; done | sort -u)
+          git commit -qam "chore(minio): bump to ghcr.io/openfilz/minio:$NEW"
+          git push -q origin "$BRANCH"
+
+          CORE_PR=$(gh pr list -R openfilz/openfilz-core --state merged --search "$CORE_PR_SHA" --json number --jq '.[0].number // empty')
+          BODY_FILE=$(mktemp)
+          {
+            if [ -n "$CORE_PR" ]; then
+              echo "EE half of openfilz/openfilz-core#$CORE_PR."
+            else
+              echo "EE half of the openfilz-core MinIO bump ($CORE_PR_SHA)."
+            fi
+            echo
+            echo "Points every EE reference at \`ghcr.io/openfilz/minio:$NEW\` (was: $(echo $OLD_TAGS | sed 's/ /, /g')), which *Build & Push MinIO image* has just published:"
+            echo
+            echo "$FILES" | sed 's/^/- `/; s/$/`/'
+            echo
+            echo "No core gitlink change. \`CHANGELOG.md\` history entries left as they are."
+            echo
+            echo "Opened by openfilz-core's *Build & Push MinIO image*."
+          } > "$BODY_FILE"
+          gh pr create --base develop --head "$BRANCH" --title "chore(minio): bump to ghcr.io/openfilz/minio:$NEW" --body-file "$BODY_FILE"

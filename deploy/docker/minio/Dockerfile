@@ -13,10 +13,10 @@
 #
 # Published by .github/workflows/build-minio.yml. Bump MINIO_REF to a newer fork tag
 # (git ls-remote --tags https://github.com/chainguard-forks/minio) to update —
-# .github/workflows/check-minio-release.yml opens an issue when a newer tag exists — then
-# update the pinned ghcr.io/openfilz/minio:<MINIO_REF> references (tests, compose, charts).
+# .github/workflows/check-minio-release.yml opens that PR (all references, via
+# .github/scripts/bump-minio-refs.sh) when a newer tag exists; build-minio.yml opens the EE one.
 
-ARG MINIO_REF=RELEASE.2026-11-16T00-11-40Z
+ARG MINIO_REF=RELEASE.2026-11-23T00-10-37Z
 ARG MC_REF=RELEASE.2025-08-13T08-35-41Z
 
 FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS build
@@ -28,7 +28,7 @@ ENV CGO_ENABLED=0 GOTOOLCHAIN=auto
 RUN apk add --no-cache git
 WORKDIR /src
 
-# RELEASE.2026-11-16T00-11-40Z -> 2026-11-09T00:10:40Z (the version format gen-ldflags expects).
+# e.g. RELEASE.2025-01-02T03-04-05Z -> 2025-01-02T03:04:05Z (the version format gen-ldflags expects).
 # gen-ldflags runs on the build platform, hence GOOS/GOARCH only on `go build`.
 RUN git clone --depth 1 --branch "$MINIO_REF" https://github.com/chainguard-forks/minio.git minio \
  && cd minio \
