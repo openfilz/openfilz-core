@@ -208,7 +208,12 @@ is role-less in GROUPS mode.
 **DocumentDAO:** Custom complex queries (recursive CTEs)
 
 ### Migrations
-Flyway with JDBC for schema migrations: `src/main/resources/db/migration/V{version}__{description}.sql`
+Flyway with JDBC for schema migrations: `src/main/resources/db/migration/V{version}__{description}.sql`.
+**A new migration is named with a UTC timestamp inside the `V1` major: `V1_<yyyyMMddHHmm>__<description>.sql`**
+(e.g. `V1_202612011530__x.sql`; existing `V1_<n>` files stay), so branches developed in parallel never pick the
+same number. It must also sort above the newest migration on the base branch's tip when it is merged (rename it
+with the current time otherwise): a product that embeds this API next to migrations of its own may run Flyway
+without `out-of-order`, and a lower version then stops it from starting. Never edit a released migration.
 
 ---
 
