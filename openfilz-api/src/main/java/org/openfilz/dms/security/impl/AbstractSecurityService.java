@@ -348,6 +348,11 @@ public abstract class AbstractSecurityService implements SecurityService {
         return pathStartsWith(path, "/audit");
     }
 
+    /** {@code /audit/integrity/**}: integrity campaigns and single-document verification. */
+    protected final boolean isIntegrityCampaign(String path) {
+        return pathStartsWith(path, RestApiVersion.ENDPOINT_AUDIT + RestApiVersion.ENDPOINT_INTEGRITY);
+    }
+
     /**
      * All GET methods and all POST methods used for search and query
      * */
@@ -391,6 +396,11 @@ public abstract class AbstractSecurityService implements SecurityService {
         }
         // Quota administration changes limits, never a document: outside the write-once promise.
         if (isQuotaAdmin(path)) {
+            return false;
+        }
+        // An integrity campaign reads documents and writes only its own report: a write-once
+        // repository is exactly where it has to stay available.
+        if (isIntegrityCampaign(path)) {
             return false;
         }
         return !isWormCreation(method, path);

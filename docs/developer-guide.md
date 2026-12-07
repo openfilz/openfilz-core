@@ -247,6 +247,10 @@ The Swagger UI provides interactive documentation where you can try out every en
 | `GET` | `/audit/{id}` | Get audit trail for a resource |
 | `POST` | `/audit/search` | Search audit logs |
 | `GET` | `/audit/verify` | Verify audit chain integrity |
+| `POST` | `/audit/integrity/campaigns` | Start an integrity campaign (recompute fingerprints from storage, compare with the ledger) |
+| `GET` | `/audit/integrity/campaigns` | List recent integrity campaigns |
+| `GET` | `/audit/integrity/campaigns/{id}` | Get a campaign and its findings |
+| `GET` | `/audit/integrity/documents/{id}` | Verify one file against its ledger entry now |
 
 #### Other
 
@@ -454,6 +458,17 @@ curl -H "Authorization: Bearer <token>" \
 # Verify audit chain integrity
 curl -H "Authorization: Bearer <token>" \
   "http://localhost:8081/api/v1/audit/verify"
+
+# Verify one document against its integrity ledger entry
+curl -H "Authorization: Bearer <token>" \
+  "http://localhost:8081/api/v1/audit/integrity/documents/<documentId>"
+
+# Start an integrity campaign on one folder, then read its report
+curl -X POST -H "Authorization: Bearer <token>" -H "Content-Type: application/json" \
+  -d '{"folderId": "<folderId>"}' \
+  "http://localhost:8081/api/v1/audit/integrity/campaigns"
+curl -H "Authorization: Bearer <token>" \
+  "http://localhost:8081/api/v1/audit/integrity/campaigns/<campaignId>"
 ```
 
 ### Dashboard

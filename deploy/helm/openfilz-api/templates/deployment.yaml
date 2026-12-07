@@ -141,6 +141,26 @@ spec:
             - name: OPENFILZ_SECURITY_WORM_RETENTION
               value: {{ . | quote }}
             {{- end }}
+            {{- with .Values.integrityCampaign }}
+            {{- if ne (toString .active) "" }}
+            - name: OPENFILZ_INTEGRITY_CAMPAIGN_ACTIVE
+              value: {{ .active | quote }}
+            {{- end }}
+            - name: OPENFILZ_INTEGRITY_CAMPAIGN_CRON
+              value: {{ .cron | default "0 30 2 * * *" | quote }}
+            - name: OPENFILZ_INTEGRITY_CAMPAIGN_MODE
+              value: {{ .mode | default "SAMPLE" | quote }}
+            - name: OPENFILZ_INTEGRITY_CAMPAIGN_MAX_DOCUMENTS
+              value: {{ .maxDocuments | default 500 | quote }}
+            - name: OPENFILZ_INTEGRITY_CAMPAIGN_MAX_DURATION
+              value: {{ .maxDuration | default "PT1H" | quote }}
+            - name: OPENFILZ_INTEGRITY_CAMPAIGN_CONCURRENCY
+              value: {{ .concurrency | default 2 | quote }}
+            - name: OPENFILZ_INTEGRITY_CAMPAIGN_BATCH_SIZE
+              value: {{ .batchSize | default 50 | quote }}
+            - name: OPENFILZ_INTEGRITY_CAMPAIGN_BATCH_PAUSE
+              value: {{ .batchPause | default "PT0.2S" | quote }}
+            {{- end }}
             - name: OPENFILZ_SECURITY_ROLE_TOKEN_LOOKUP
               value: {{ .Values.security.roleTokenLookup | default "REALM_ACCESS" | quote }}
             - name: OPENFILZ_SECURITY_ROOT_GROUP

@@ -122,6 +122,37 @@ class WormAuthorizationTest {
         assertTrue(authorize(service, user(Role.AUDITOR.toString()), HttpMethod.GET, "/api/v1/audit/verify"));
     }
 
+    /**
+     * Starting an integrity campaign is a POST that changes no document: a write-once repository
+     * is where it matters most, so the perimeter lets it through, to the AUDITOR role only.
+     */
+    @Test
+    void wormLeavesIntegrityCampaignsToTheAuditor() {
+        SecurityServiceImpl service = community(true);
+        JwtAuthenticationToken auditor = user(Role.AUDITOR.toString());
+        assertTrue(authorize(service, auditor, HttpMethod.POST, "/api/v1/audit/integrity/campaigns"));
+        assertTrue(authorize(service, auditor, HttpMethod.GET, "/api/v1/audit/integrity/campaigns"));
+        assertTrue(authorize(service, auditor, HttpMethod.GET, "/api/v1/audit/integrity/documents/1"));
+        assertFalse(authorize(service, user(Role.CONTRIBUTOR.toString()), HttpMethod.POST,
+                "/api/v1/audit/integrity/campaigns"));
+        assertFalse(authorize(service, user(Role.READER.toString()), HttpMethod.GET,
+                "/api/v1/audit/integrity/documents/1"));
+        // The exemption is that prefix and nothing wider.
+        assertFalse(authorize(service, auditor, HttpMethod.POST, "/api/v1/audit/integrityx"));
+        assertFalse(authorize(service, auditor, HttpMethod.POST, "/api/v1/audit/search"));
+    }
+
+    @Test
+    void withoutWormIntegrityCampaignsAreTheAuditorsToo() {
+        SecurityServiceImpl service = community(false);
+        assertTrue(authorize(service, user(Role.AUDITOR.toString()), HttpMethod.POST,
+                "/api/v1/audit/integrity/campaigns"));
+        assertFalse(authorize(service, user(Role.CONTRIBUTOR.toString()), HttpMethod.POST,
+                "/api/v1/audit/integrity/campaigns"));
+        assertFalse(authorize(service, user(Role.READER.toString()), HttpMethod.GET,
+                "/api/v1/audit/integrity/campaigns"));
+    }
+
     // --------------------------------------------------------------------- WORM off: no change
 
     @Test

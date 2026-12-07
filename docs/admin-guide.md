@@ -550,6 +550,83 @@ unlimited), its source and the per-file limit; the dashboard ring (`/dashboard/s
 | `openfilz.audit.chain.lock-timeout` / `OPENFILZ_AUDIT_CHAIN_LOCK_TIMEOUT` | `5s` | Longest wait for the audit chain lock per audited write; past it the write fails with `Audit chain lock not acquired within …` instead of queueing the whole instance. `0` = wait forever |
 | `openfilz.calculate-checksum` / `OPENFILZ_CALCULATECHECKSUM` | `false` | Calculate SHA-256 checksum on upload |
 
+#### Integrity campaigns
+
+With `openfilz.calculate-checksum=true`, every upload, content replacement and version restore writes the
+SHA-256 of the content to an append-only ledger (`GET /api/v1/documents/{id}/integrity`). An integrity
+campaign is the check that goes with it: the API reads documents back from storage, recomputes their
+SHA-256 and compares it with the newest ledger entry. It reads through the same storage service as a
+download and never changes a document, its metadata or the ledger.
+
+Each document checked gets one of four outcomes:
+
+| Outcome | Meaning |
+|---|---|
+| `MATCH` | The stored bytes are the ones that were fingerprinted |
+| `MISMATCH` | The stored bytes changed. An incident: recorded as a finding with both fingerprints, logged at `ERROR` |
+| `UNREADABLE` | The object is gone or storage refused it. An incident too: recorded as a finding with the cause |
+| `NOT_LEDGERED` | The document has no ledger entry (uploaded before the ledger existed or while checksums were off, or created by a copy). It is not read and not verified. Counted on its own, never as a match |
+
+Campaigns are **off by default**, because they read from storage. When off, nothing runs and nothing is
+queried. In WORM mode (`openfilz.security.worm-mode=true`) they are on by default: set `active` to `false`
+to switch them off there.
+
+| Property / variable | Default | Description |
+|---|---|---|
+| `openfilz.integrity.campaign.active` / `OPENFILZ_INTEGRITY_CAMPAIGN_ACTIVE` | empty | `true` or `false`. Empty = off, except in WORM mode, where it means on |
+| `openfilz.integrity.campaign.cron` / `OPENFILZ_INTEGRITY_CAMPAIGN_CRON` | `0 30 2 * * *` | Start of the scheduled campaign. `-` = no schedule, campaigns started through the API only |
+| `openfilz.integrity.campaign.mode` / `OPENFILZ_INTEGRITY_CAMPAIGN_MODE` | `SAMPLE` | `SAMPLE`: `max-documents` files per campaign. `FULL`: every active file |
+| `openfilz.integrity.campaign.max-documents` / `OPENFILZ_INTEGRITY_CAMPAIGN_MAX_DOCUMENTS` | `500` | Size of a `SAMPLE` campaign |
+| `openfilz.integrity.campaign.max-duration` / `OPENFILZ_INTEGRITY_CAMPAIGN_MAX_DURATION` | `PT1H` | A campaign still running after this stops with the status `PARTIAL` |
+| `openfilz.integrity.campaign.concurrency` / `OPENFILZ_INTEGRITY_CAMPAIGN_CONCURRENCY` | `2` | Files read from storage at the same time |
+| `openfilz.integrity.campaign.batch-size` / `OPENFILZ_INTEGRITY_CAMPAIGN_BATCH_SIZE` | `50` | Files selected per database query |
+| `openfilz.integrity.campaign.batch-pause` / `OPENFILZ_INTEGRITY_CAMPAIGN_BATCH_PAUSE` | `PT0.2S` | Pause between two batches |
+| `openfilz.integrity.campaign.document-timeout` | `PT30M` | A file whose read takes longer is recorded `UNREADABLE` |
+| `openfilz.integrity.campaign.max-consecutive-unreadable` | `20` | This many unreadable files in a row stop the campaign as `FAILED`: storage is down, and the report is not filled with one finding per remaining file. `0` = never |
+| `openfilz.integrity.campaign.stale-after` | `PT5M` | A running campaign whose API instance gave no sign of life for this long is resumed by another instance (or by the same one after a restart) |
+| `openfilz.integrity.campaign.recovery-interval` | `PT5M` | How often an instance looks for an interrupted campaign to resume |
+
+All of them are read at run time, native image included.
+
+**Which documents a campaign takes.** Every mode takes the files never verified first, then the files
+whose last verification is the oldest. A `SAMPLE` campaign therefore never checks the same popular
+documents again and again: with 500 files a night, a holding of 100,000 files is fully verified every
+200 nights, and no file waits longer than that. A `FULL` campaign that stops on `max-duration` ends
+`PARTIAL`, and the next one goes on with the files it did not reach. A manual campaign can also be limited
+to one folder and its sub-folders (`FOLDER`).
+
+**Load.** A campaign reads `concurrency` files at a time, `batch-size` files per query, pauses
+`batch-pause` between batches and records each check in its own short transaction. One campaign runs at
+a time for the whole deployment, whatever the number of API instances. A campaign interrupted by a
+restart is resumed where it stopped, within `stale-after` plus `recovery-interval`.
+
+**Statuses.** `RUNNING`; `COMPLETED` (the whole scope, or the whole sample, was checked); `PARTIAL`
+(stopped by `max-duration` or by a document cap); `FAILED` (database error, or storage that stopped
+answering). A campaign can be `COMPLETED` and still hold findings: read the counters.
+
+**API** (role `AUDITOR`, like the rest of `/audit`; available in WORM mode):
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `POST` | `/api/v1/audit/integrity/campaigns` | Start a campaign now. Optional body `{"mode": "FULL"\|"SAMPLE"\|"FOLDER", "folderId": "...", "maxDocuments": 100}`. Answers `202` with the campaign, which runs in the background. `409` when one is already running or campaigns are off |
+| `GET` | `/api/v1/audit/integrity/campaigns` | Recent campaigns with their counters (`?limit=`, 20 by default) |
+| `GET` | `/api/v1/audit/integrity/campaigns/{id}` | One campaign and a page of its findings (`?findingsLimit=&findingsOffset=`) |
+| `GET` | `/api/v1/audit/integrity/documents/{id}` | Verify one file now. Works whether campaigns are on or off |
+
+**What to watch.** Each finished campaign writes one `INTEGRITY_CAMPAIGN` entry with its counts to the
+audit trail, so the verification is itself part of the tamper-evident record. Each `MISMATCH` or
+`UNREADABLE` document, each campaign ending with findings and each `FAILED` campaign is logged at
+`ERROR` (`DOCUMENT INTEGRITY VIOLATION`, `DOCUMENT UNREADABLE`, `WITH INCIDENTS`, `FAILED`): point your
+log alerting at those lines. To send the alert somewhere else, provide a `@Primary` bean implementing
+`org.openfilz.dms.service.integrity.IntegrityAlertListener`. Findings are stored in a table the database
+keeps append-only (no update, no delete).
+
+**After a `MISMATCH`.** Keep the stored object and the database as they are, restore the document from
+a backup taken before the change, and find out who can write to the storage volume or bucket. Note that
+if `calculate-checksum` was switched off for a while and a file was replaced during that time, the ledger
+still describes the older content: that replacement shows as a `MISMATCH` although nobody tampered with
+anything. Keep checksums on once the ledger is in use.
+
 ### Soft Delete and Recycle Bin
 
 | Property | Default | Description |
@@ -1390,6 +1467,24 @@ curl http://localhost:8081/api/v1/audit/verify
 ```
 
 This verifies the SHA-256 hash chain has not been tampered with.
+
+### Document Integrity
+
+The audit chain protects the log; integrity campaigns protect the documents themselves. To check now that
+the stored files still match the fingerprints taken at upload (see [Integrity campaigns](#integrity-campaigns),
+campaigns must be enabled):
+
+```bash
+# Verify every file (runs in the background, answers with the campaign id)
+curl -X POST -H "Content-Type: application/json" -d '{"mode":"FULL"}' \
+  http://localhost:8081/api/v1/audit/integrity/campaigns
+
+# Read the result and the findings
+curl http://localhost:8081/api/v1/audit/integrity/campaigns/<campaignId>
+```
+
+Run a `FULL` campaign after restoring storage from a backup: it tells which files the restore did not
+bring back (`UNREADABLE`) or brought back in a different state (`MISMATCH`).
 
 ---
 
