@@ -258,6 +258,30 @@ type Query {
 Events: UPLOAD, DELETE, MOVE, COPY, RENAME, CREATE_FOLDER, etc.
 Optional audit chain verification (hash chain for integrity): `openfilz.audit.chain.enabled`
 
+### Integrity ledger and campaigns
+- **Ledger** (`document_integrity`, V1_13, `DocumentIntegrityService`): append-only (database trigger), one row per
+  content change (upload, TUS finalize, replace, version restore), written only when `openfilz.calculate-checksum` is on.
+  Copies and e-Sign outputs are new documents with no entry.
+- **Campaigns** (`service/integrity/`, `V1_202612071800`, admin guide "Integrity campaigns"): `IntegrityVerificationService.verify`
+  reads the newest ledger entry, hashes the object **through `StorageService.loadFile`** (the door a download uses, so any
+  storage decorator is in the path; never the `ChecksumService` beans, which exist only when checksums are on) and
+  answers `MATCH` / `MISMATCH` / `UNREADABLE` / `NOT_LEDGERED`. `NOT_LEDGERED` is neither a success nor a failure, is
+  never read from storage and has its own counter: do not fold it into either side. `IntegrityCampaignServiceImpl` runs
+  FULL / SAMPLE / FOLDER campaigns: batches by keyset (`IntegrityCampaignStore`), small concurrency, a pause between
+  batches, one short transaction per check; never-verified files first, then oldest verification first, only files
+  last verified before the campaign started. So `integrity_verification` IS the cursor: a PARTIAL campaign is continued
+  by the next, and a campaign left RUNNING by a stopped instance is taken over (stale heartbeat, `resumeInterrupted`)
+  with nothing to replay. One RUNNING campaign per deployment = partial unique index, not an in-memory flag.
+  `integrity_finding` is append-only (trigger). `N` unreadable in a row = FAILED (storage down), not N findings.
+- **Runtime switch** `openfilz.integrity.campaign.active` (text: empty = off, except under WORM = on); no bean condition
+  anywhere, `IntegrityCampaignScheduler` asks per tick. Seam `IntegrityAlertListener` (default
+  `LoggingIntegrityAlertListener`, ERROR lines): `onIncident` / `onCampaignCompleted` / `onCampaignFailed`, called after
+  the finding is stored, failures swallowed. One `AuditAction.INTEGRITY_CAMPAIGN` entry (`IntegrityCampaignAudit`) per
+  finished campaign. REST `IntegrityCampaignController` under `/audit/integrity/**` = AUDITOR for every method
+  (`isAudit`), exempt from the WORM prohibition (`isIntegrityCampaign`); it carries no `custom-access` condition, unlike
+  `AuditController`. Tests: `IntegrityVerificationServiceImplTest`, `IntegrityCampaignServiceImplTest` (in-memory store),
+  `e2e/IntegrityCampaignIT` (alters / deletes the stored object on disk, FOLDER campaigns only: the test database is shared).
+
 ### Soft Delete / Recycle Bin
 - **DocumentSoftDeleteService** — marks files as deleted (keeps physical files)
 - **RecycleBinController** (`/api/v1/recycle-bin`) — list, restore, permanently delete, empty
@@ -530,6 +554,8 @@ POST   /api/v1/documents/rename
 GET    /api/v1/folders
 POST   /api/v1/folders
 GET    /api/v1/audit
+POST   /api/v1/audit/integrity/campaigns        Integrity campaigns (see §8 Integrity ledger and campaigns)
+GET    /api/v1/audit/integrity/campaigns[/{id}] | /api/v1/audit/integrity/documents/{id}
 GET    /api/v1/dashboard/statistics
 GET    /api/v1/settings
 GET    /api/v1/suggestions
@@ -643,6 +669,13 @@ openfilz:
     chain:
       enabled: false
       algorithm: SHA-256
+  integrity:
+    campaign:
+      active: ""                       # empty = off, except under worm-mode (on)
+      cron: "0 30 2 * * *"
+      mode: SAMPLE                     # SAMPLE | FULL
+      max-documents: 500
+      max-duration: PT1H
 
 onlyoffice:
   enabled: false

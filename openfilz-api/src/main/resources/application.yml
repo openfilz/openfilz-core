@@ -582,6 +582,23 @@ openfilz:
       lock-timeout: ${OPENFILZ_AUDIT_CHAIN_LOCK_TIMEOUT:5s}   # max wait for the chain lock per audited write; 0 = forever
       verification-cron: "0 0 3 * * ?"
       verification-enabled: true
+  # Integrity campaigns: recompute document fingerprints from storage and compare them with the
+  # append-only integrity ledger (which is filled only when calculate-checksum is true).
+  # Every value is read at run time, so each can be changed per deployment, native image included.
+  integrity:
+    campaign:
+      active: ${OPENFILZ_INTEGRITY_CAMPAIGN_ACTIVE:} # true | false. Empty (default) = off, except when security.worm-mode is true: then on
+      cron: ${OPENFILZ_INTEGRITY_CAMPAIGN_CRON:0 30 2 * * *} # start of the scheduled campaign; "-" = no schedule, manual campaigns only
+      mode: ${OPENFILZ_INTEGRITY_CAMPAIGN_MODE:SAMPLE} # SAMPLE (max-documents files, verified longest ago first) or FULL (every file)
+      max-documents: ${OPENFILZ_INTEGRITY_CAMPAIGN_MAX_DOCUMENTS:500} # size of a SAMPLE campaign
+      max-duration: ${OPENFILZ_INTEGRITY_CAMPAIGN_MAX_DURATION:PT1H} # a campaign still running after this stops as PARTIAL; the next one goes on from there
+      concurrency: ${OPENFILZ_INTEGRITY_CAMPAIGN_CONCURRENCY:2} # files read from storage at the same time
+      batch-size: ${OPENFILZ_INTEGRITY_CAMPAIGN_BATCH_SIZE:50} # files selected per query
+      batch-pause: ${OPENFILZ_INTEGRITY_CAMPAIGN_BATCH_PAUSE:PT0.2S} # pause between two batches
+      document-timeout: PT30M # a file whose read takes longer is recorded UNREADABLE
+      max-consecutive-unreadable: 20 # this many unreadable files in a row stop the campaign as FAILED (storage down); 0 = never
+      stale-after: PT5M # a RUNNING campaign silent for this long is resumed by another instance
+      recovery-interval: PT5M # how often an instance looks for an interrupted campaign to resume
   soft-delete:
     active: false
     # Properties below soft-delete.recycle-bin are used only when soft-delete.active is true

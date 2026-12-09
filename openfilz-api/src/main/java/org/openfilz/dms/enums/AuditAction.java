@@ -51,6 +51,8 @@ public enum AuditAction {
     WORKFLOW_DEFINITION_CREATED,
     WORKFLOW_DEFINITION_UPDATED,
     WORKFLOW_DEFINITION_DELETED,
+    // Integrity campaign: one entry per finished campaign, carrying its counts
+    INTEGRITY_CAMPAIGN,
     // Audit chain actions
     CHAIN_GENESIS // Marks the start of the hash chain
 }

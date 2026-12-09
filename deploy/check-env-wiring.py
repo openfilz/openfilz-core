@@ -21,7 +21,8 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 APPLICATION_YML = ROOT / 'openfilz-api/src/main/resources/application.yml'
 # AI / MCP, plus the security switches (role lookup mode, root group, WORM) a deployment must reach
-DEFAULT_PREFIXES = ('OPENFILZ_SECURITY_', 'OPENFILZ_AI_', 'OPENFILZ_MCP_', 'TRANSFORMERS_', 'OLLAMA_', 'OPENAI_', 'ANTHROPIC_', 'GOOGLE_', 'AI_')
+# and the integrity campaign settings
+DEFAULT_PREFIXES = ('OPENFILZ_SECURITY_', 'OPENFILZ_INTEGRITY_', 'OPENFILZ_AI_', 'OPENFILZ_MCP_', 'TRANSFORMERS_', 'OLLAMA_', 'OPENAI_', 'ANTHROPIC_', 'GOOGLE_', 'AI_')
 TARGETS = {
     'ce compose (base + AI overlay)': [ROOT / 'deploy/docker-compose/docker-compose.yml',
                                        ROOT / 'deploy/docker-compose/docker-compose.ai.yml'],

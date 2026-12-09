@@ -82,6 +82,12 @@ public class GlobalExceptionHandler {
         return Mono.just(ResponseEntity.status(HttpStatus.CONFLICT).body(new ErrorResponse(HttpStatus.CONFLICT.value(), ex.getMessage())));
     }
 
+    @ExceptionHandler(IntegrityCampaignConflictException.class)
+    public Mono<ResponseEntity<ErrorResponse>> handleIntegrityCampaignConflict(IntegrityCampaignConflictException ex) {
+        log.warn("Integrity campaign refused: {}", ex.getMessage());
+        return Mono.just(ResponseEntity.status(HttpStatus.CONFLICT).body(new ErrorResponse(HttpStatus.CONFLICT.value(), ex.getMessage())));
+    }
+
     @ExceptionHandler(CannotRestoreLatestVersionException.class)
     public Mono<ResponseEntity<ErrorResponse>> handleCannotRestoreLatestVersion(CannotRestoreLatestVersionException ex) {
         log.warn("Cannot restore latest version: {}", ex.getMessage());
