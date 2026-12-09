@@ -4,21 +4,21 @@
 **[maven-release-plugin] prepare for next development iteration**
 
 
-[8ab91380a42b628](https://github.com/openfilz/openfilz-core/commit/8ab91380a42b628) maven-release-bot[bot] *2026-12-01 21:57:30*
+[be03153cf7ea9cf](https://github.com/openfilz/openfilz-core/commit/be03153cf7ea9cf) maven-release-bot[bot] *2026-12-09 19:54:31*
 
 
-## v1.4.25
+## v1.4.27
 ### No issue
 
-**[maven-release-plugin] prepare release v1.4.25**
+**[maven-release-plugin] prepare release v1.4.27**
 
 
-[f7cdbc96274e230](https://github.com/openfilz/openfilz-core/commit/f7cdbc96274e230) maven-release-bot[bot] *2026-12-01 21:57:27*
+[1b4b14f40582376](https://github.com/openfilz/openfilz-core/commit/1b4b14f40582376) maven-release-bot[bot] *2026-12-09 19:54:27*
 
-**Merge pull request #437 from openfilz/develop**
+**Merge pull request #443 from openfilz/develop**
 
- * Merge updates for Flyway migrations and UI PR approvals
+ * publish the C# SDK to NuGet with Trusted Publishing
 
-[d0b395f8ee1a577](https://github.com/openfilz/openfilz-core/commit/d0b395f8ee1a577) Yann Demel *2026-12-01 21:54:23*
+[ee635793679f368](https://github.com/openfilz/openfilz-core/commit/ee635793679f368) Yann Demel *2026-12-09 19:50:26*
 
 
