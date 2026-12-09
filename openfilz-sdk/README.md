@@ -82,7 +82,7 @@ Two Maven profiles control publishing:
 |----------|-------------|-------------|
 | `NPM_TOKEN` | TypeScript | npm authentication token ([npmjs.com/settings/tokens](https://www.npmjs.com/settings/~/tokens)) |
 | `PYPI_TOKEN` / `TWINE_USERNAME` + `TWINE_PASSWORD` | Python | PyPI credentials ([pypi.org/manage/account](https://pypi.org/manage/account/)) |
-| `NUGET_API_KEY` | C# | NuGet API key ([nuget.org/account/apikeys](https://www.nuget.org/account/apikeys)) |
+| `NUGET_API_KEY` | C# | NuGet API key. In CI it is the one-hour key `NuGet/login` returns (Trusted Publishing); locally, a key from [nuget.org/account/apikeys](https://www.nuget.org/account/apikeys) |
 | `MAVEN_USERNAME` | Java | Maven Central (Sonatype) username |
 | `MAVEN_PASSWORD` | Java | Maven Central (Sonatype) password/token |
 | `MAVEN_GPG_PASSPHRASE` | Java | GPG key passphrase for artifact signing |
@@ -232,6 +232,6 @@ The `release-backend.yml` GitHub Actions workflow handles the full release lifec
 | `MAVEN_USERNAME` | Maven Central username |
 | `MAVEN_PASSWORD` | Maven Central password/token |
 | `NPM_TOKEN` | npm authentication token |
-| `NUGET_API_KEY` | NuGet API key |
+| `NUGET_USER` | nuget.org profile name for NuGet Trusted Publishing (no API key: the nuget.org policy trusts `release-backend.yml` of this repository) |
 | `PYPI_TOKEN` | PyPI authentication token |
 

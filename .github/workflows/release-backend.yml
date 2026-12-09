@@ -46,7 +46,7 @@ jobs:
     permissions:
       contents: write      # create tags, releases, push changelog
       packages: write      # jib push to ghcr.io
-      id-token: write      # OIDC for npm Trusted Publishing
+      id-token: write      # OIDC for npm and NuGet Trusted Publishing
     steps:
       - run: |
           echo The PR was merged to main....
@@ -185,13 +185,24 @@ jobs:
       - name: Prepare Release
         run: mvn -Dmaven.wagon.http.retryHandler.count=3 -B release:prepare -DtagNameFormat=v@{project.version} -DreleaseVersion=${{ steps.versions.outputs.releaseVersion }} -DdevelopmentVersion=${{ steps.versions.outputs.developmentVersion }} -Darguments="-Dsurefire.skip=true -Dit.test=OpenApiSpecExtractionIT -Dfailsafe.failIfNoSpecifiedTests=false"
 
+      # NuGet Trusted Publishing: the job's GitHub OIDC token is exchanged for a NuGet API key that
+      # lives one hour, so no long-lived key is stored here. The nuget.org policy (account openfilz,
+      # Trusted Publishing) is bound to openfilz/openfilz-core + this workflow FILE NAME and to the
+      # OpenFilz.Sdk package, new versions only: renaming this file means updating that policy.
+      # Requested right before Perform Release, which pushes the package a few minutes later.
+      - name: NuGet login (Trusted Publishing)
+        id: nuget-login
+        uses: NuGet/login@v1
+        with:
+          user: ${{ secrets.NUGET_USER }}   # nuget.org profile name, not an e-mail address
+
       # Everything but Maven Central: npm / PyPI / NuGet publish in the deploy phase, jib pushes the
       # images at install, and -Dmaven.deploy.skip=true leaves Maven repositories alone.
       - name: Perform Release
         run: mvn -Dmaven.wagon.http.retryHandler.count=3 -B release:perform -Darguments="-Pkube,publishSdk -Dmaven.deploy.skip=true -Dmaven.test.skip=false -Dsurefire.skip=true -Dit.test=OpenApiSpecExtractionIT -Dfailsafe.failIfNoSpecifiedTests=false -Dnpm.publish.tag=latest -Dregistry.hostname=ghcr.io -Dregistry.port=443 -Ddocker.context.path=openfilz/ -Djib.to.auth.username=${{ github.actor }} -Djib.to.auth.password=${{ secrets.GITHUB_TOKEN }}"
         env:
           # npm publish authenticates via OIDC Trusted Publishing (no token) — see .npmrc
-          NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
+          NUGET_API_KEY: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}   # the 1-hour key from NuGet login
           TWINE_USERNAME: __token__
           TWINE_PASSWORD: ${{ secrets.PYPI_TOKEN }}
 
