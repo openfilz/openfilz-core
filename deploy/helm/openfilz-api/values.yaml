@@ -117,6 +117,19 @@ features:
   wormRetention: ""
   fulltext: false            # needs opensearch.*
 
+# Integrity campaigns: the API reads documents back from storage, recomputes their SHA-256 and
+# compares it with the append-only integrity ledger (filled when features.checksum is true).
+integrityCampaign:
+  # true | false. Empty = off, except when features.wormMode is true: campaigns are then on.
+  active: ""
+  cron: "0 30 2 * * *"       # start of the scheduled campaign; "-" = no schedule, manual campaigns only
+  mode: SAMPLE               # SAMPLE (maxDocuments files, verified longest ago first) | FULL (every file)
+  maxDocuments: 500          # size of a SAMPLE campaign
+  maxDuration: PT1H          # past it a campaign stops as PARTIAL; the next one goes on from there
+  concurrency: 2             # files read from storage at the same time
+  batchSize: 50              # files selected per query
+  batchPause: PT0.2S         # pause between two batches
+
 gotenberg:
   url: ""                    # e.g. http://shared-gotenberg.openfilz-shared.svc.cluster.local:3000
 

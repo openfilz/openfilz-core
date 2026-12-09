@@ -28,7 +28,8 @@ import java.util.UUID;
         @JsonSubTypes.Type(value = EditorConflictAudit.class, name = AuditLogDetails.EDITOR_CONFLICT),
         @JsonSubTypes.Type(value = WorkflowAudit.class, name = AuditLogDetails.WORKFLOW),
         @JsonSubTypes.Type(value = WorkflowActionFailureAudit.class, name = AuditLogDetails.WORKFLOW_ACTION_FAILURE),
-        @JsonSubTypes.Type(value = SignatureAudit.class, name = AuditLogDetails.SIGNATURE)
+        @JsonSubTypes.Type(value = SignatureAudit.class, name = AuditLogDetails.SIGNATURE),
+        @JsonSubTypes.Type(value = IntegrityCampaignAudit.class, name = AuditLogDetails.INTEGRITY_CAMPAIGN)
 
 })
 @Schema(
@@ -48,7 +49,8 @@ import java.util.UUID;
                 @DiscriminatorMapping(value = AuditLogDetails.EDITOR_CONFLICT, schema = EditorConflictAudit.class),
                 @DiscriminatorMapping(value = AuditLogDetails.WORKFLOW, schema = WorkflowAudit.class),
                 @DiscriminatorMapping(value = AuditLogDetails.WORKFLOW_ACTION_FAILURE, schema = WorkflowActionFailureAudit.class),
-                @DiscriminatorMapping(value = AuditLogDetails.SIGNATURE, schema = SignatureAudit.class)
+                @DiscriminatorMapping(value = AuditLogDetails.SIGNATURE, schema = SignatureAudit.class),
+                @DiscriminatorMapping(value = AuditLogDetails.INTEGRITY_CAMPAIGN, schema = IntegrityCampaignAudit.class)
         }
 )
 public abstract class AuditLogDetails implements IAuditLogDetails {
@@ -93,4 +95,5 @@ public abstract class AuditLogDetails implements IAuditLogDetails {
     public static final String WORKFLOW = "workflow";
     public static final String WORKFLOW_ACTION_FAILURE = "workflowActionFailure";
     public static final String SIGNATURE = "signature";
+    public static final String INTEGRITY_CAMPAIGN = "integrityCampaign";
 }

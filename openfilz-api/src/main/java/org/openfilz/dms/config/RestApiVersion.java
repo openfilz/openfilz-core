@@ -6,6 +6,7 @@ public interface RestApiVersion {
     String API_PREFIX = "/api/" + API_VERSION;
 
     String ENDPOINT_AUDIT = "/audit";
+    String ENDPOINT_INTEGRITY = "/integrity";
     String ENDPOINT_DASHBOARD = "/dashboard";
     String ENDPOINT_SETTINGS = "/settings";
 

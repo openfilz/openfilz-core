@@ -33,7 +33,7 @@ import java.util.UUID;
 public class MinioWithSignatureIT extends AbstractStorageWithSignatureIT {
 
     @Container
-    static MinIOContainer minio = new MinIOContainer(DockerImageName.parse("ghcr.io/openfilz/minio:RELEASE.2026-11-23T00-10-37Z").asCompatibleSubstituteFor("minio/minio"));
+    static MinIOContainer minio = new MinIOContainer(DockerImageName.parse("ghcr.io/openfilz/minio:RELEASE.2026-12-07T00-10-36Z").asCompatibleSubstituteFor("minio/minio"));
 
     public MinioWithSignatureIT(WebTestClient webTestClient, JacksonJsonEncoder customJacksonJsonEncoder) {
         super(webTestClient, customJacksonJsonEncoder);

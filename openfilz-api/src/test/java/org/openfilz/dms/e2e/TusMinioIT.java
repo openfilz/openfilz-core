@@ -23,7 +23,7 @@ import static org.springframework.test.context.TestConstructor.AutowireMode.ALL;
 public class TusMinioIT extends AbstractTusIT {
 
     @Container
-    static MinIOContainer minio = new MinIOContainer(DockerImageName.parse("ghcr.io/openfilz/minio:RELEASE.2026-11-23T00-10-37Z").asCompatibleSubstituteFor("minio/minio"));
+    static MinIOContainer minio = new MinIOContainer(DockerImageName.parse("ghcr.io/openfilz/minio:RELEASE.2026-12-07T00-10-36Z").asCompatibleSubstituteFor("minio/minio"));
 
     public TusMinioIT(WebTestClient webTestClient, JacksonJsonEncoder customJacksonJsonEncoder) {
         super(webTestClient, customJacksonJsonEncoder);

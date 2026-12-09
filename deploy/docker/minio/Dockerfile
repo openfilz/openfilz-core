@@ -16,7 +16,7 @@
 # .github/workflows/check-minio-release.yml opens that PR (all references, via
 # .github/scripts/bump-minio-refs.sh) when a newer tag exists; build-minio.yml opens the EE one.
 
-ARG MINIO_REF=RELEASE.2026-11-23T00-10-37Z
+ARG MINIO_REF=RELEASE.2026-12-07T00-10-36Z
 ARG MC_REF=RELEASE.2025-08-13T08-35-41Z
 
 FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS build
