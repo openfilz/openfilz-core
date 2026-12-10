@@ -4,21 +4,21 @@
 **[maven-release-plugin] prepare for next development iteration**
 
 
-[be03153cf7ea9cf](https://github.com/openfilz/openfilz-core/commit/be03153cf7ea9cf) maven-release-bot[bot] *2026-12-09 19:54:31*
+[ce661e8e09e7361](https://github.com/openfilz/openfilz-core/commit/ce661e8e09e7361) maven-release-bot[bot] *2026-12-10 21:02:01*
 
 
-## v1.4.27
+## v1.4.28
 ### No issue
 
-**[maven-release-plugin] prepare release v1.4.27**
+**[maven-release-plugin] prepare release v1.4.28**
 
 
-[1b4b14f40582376](https://github.com/openfilz/openfilz-core/commit/1b4b14f40582376) maven-release-bot[bot] *2026-12-09 19:54:27*
+[74079581d6683f1](https://github.com/openfilz/openfilz-core/commit/74079581d6683f1) maven-release-bot[bot] *2026-12-10 21:01:56*
 
-**Merge pull request #443 from openfilz/develop**
+**Merge pull request #445 from openfilz/develop**
 
- * publish the C# SDK to NuGet with Trusted Publishing
+ * Implement e-Sign link replacement and renewal features
 
-[ee635793679f368](https://github.com/openfilz/openfilz-core/commit/ee635793679f368) Yann Demel *2026-12-09 19:50:26*
+[8eed7c23dfe6fe5](https://github.com/openfilz/openfilz-core/commit/8eed7c23dfe6fe5) Yann Demel *2026-12-10 20:57:38*
 
 
