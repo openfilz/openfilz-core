@@ -20,6 +20,11 @@ public class LoggingSignatureMailer implements SignatureMailer {
     }
 
     @Override
+    public void sendRenewal(SignatureEnvelope env, SignatureRecipient r, String documentName, String link) {
+        log.warn("[e-sign][no-smtp] renewed link for envelope {} to {}, link: {}", env.getId(), r.getRecipientEmail(), link);
+    }
+
+    @Override
     public void sendOtp(SignatureEnvelope env, SignatureRecipient r, String code, int validMinutes) {
         log.warn("[e-sign][no-smtp] OTP for envelope {} to {} — code: {} ({} min)", env.getId(), r.getRecipientEmail(), code, validMinutes);
     }

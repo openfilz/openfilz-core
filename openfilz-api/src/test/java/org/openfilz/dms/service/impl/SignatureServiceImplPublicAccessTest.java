@@ -302,6 +302,7 @@ class SignatureServiceImplPublicAccessTest {
     @Test
     void unknownToken_is404() {
         when(recipientRepo.findByTokenHash(any())).thenReturn(Mono.empty());
+        when(recipientRepo.findByRetiredTokenHash(any())).thenReturn(Mono.empty());
         StepVerifier.create(service.getByToken("nope"))
                 .expectErrorSatisfies(e -> assertThat(statusOf(e).getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND))
                 .verify();

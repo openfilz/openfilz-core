@@ -16,6 +16,14 @@ public interface SignatureMailer {
     /** Reminder (manual resend or scheduled) with a (possibly new) signing link. */
     void sendReminder(SignatureEnvelope envelope, SignatureRecipient recipient, String documentName, String link);
 
+    /**
+     * New signing link the signer asked for from a replaced one. Same body as a reminder, its own
+     * subject. Defaults to {@link #sendReminder} so an integrator's mailer keeps compiling.
+     */
+    default void sendRenewal(SignatureEnvelope envelope, SignatureRecipient recipient, String documentName, String link) {
+        sendReminder(envelope, recipient, documentName, link);
+    }
+
     /** One-time access code for EMAIL_OTP recipients. */
     void sendOtp(SignatureEnvelope envelope, SignatureRecipient recipient, String code, int validMinutes);
 

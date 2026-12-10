@@ -59,11 +59,38 @@ consequential as signing it).
 expiry sweeper — every recipient's `token_revoked` is set in the same transaction, so no link
 of that envelope can act again whatever its hash. Sending a draft, resending a link, advancing
 a sequential envelope to the next group, sending a scheduled reminder and minting an
-embedded-signing URL (an extension endpoint) all go through one helper (`issueToken`) that **overwrites the stored
-hash with a fresh one**, lifts the revocation and restarts the per-link OTP request throttle —
-which is what makes the previous link stop resolving. Resend, next-group advance and scheduled
-reminders also clear `otpVerifiedAt`, so the OTP step must be passed again on the new link; the
-embedded-signing URL rotation does not.
+embedded-signing URL (an extension endpoint) all go through one helper (`issueToken(r, reason)`) that **overwrites the stored
+hash with a fresh one**, lifts the revocation, restarts the per-link OTP request throttle, clears
+`otpVerifiedAt` (the OTP step must be passed again on the new link, embedded-signing URL
+included) and records `token_issued_at` / `token_issued_by` (`INVITATION`, `REMINDER`, `RESEND`,
+`COPY`, `RENEWAL`). It is synchronous and in memory; callers save through `saveIssued`, which
+also inserts the **previous** hash into `signature_retired_token` (`ON CONFLICT DO NOTHING`),
+in the caller's transaction. Sending a draft retires nothing: a draft token never left the
+server. Known race, accepted: when two rotations of one recipient run at once, the loser's
+token is overwritten without being retired, and its link falls back to `404`.
+
+**Replaced links.** The two view endpoints resolve a token in order: current hash (as above);
+else a retired hash (`findByRetiredTokenHash`), which always answers `410` through
+`SigningLinkException` → `GlobalExceptionHandler`, with a `SigningLinkStatus` body (the
+controllers keep `Mono<PublicSignatureView>`, so the OpenAPI `200` schema and the SDKs do not
+move); else `404`. Open envelope: `LINK_REPLACED` with `replacedAt` / `replacedBy` (from the
+recipient's *current* link), the masked address, `renewable`, `retryAfterSeconds` and, when not
+renewable, `senderEmail`. Closed envelope (terminal, past `expiresAt`, revoked) or recipient
+`SIGNED` / `DECLINED`: `ENVELOPE_CLOSED` with the two statuses only, not `minimalView`, which
+carries the title and addresses. A retired token never reaches `publicView`, so `/viewed`
+records nothing for it, and no action (`/document`, `/otp/*`, `/sign`, `/decline`) ever reads
+the retired table: they keep answering `404`.
+
+**Renewal** (`POST /renew`, `openfilz.signature.link-renewal.*`, read per request). Accepts a
+retired token whose view would be `renewable` only. The throttle is one conditional `UPDATE`
+(`reserveLinkRenewal`: `link_renew_count < max AND (link_renew_at IS NULL OR link_renew_at <=
+now - cooldown)`), alone and outside the transaction like `reserveOtpAttempt`, so two clicks
+send one mail and a renewal that fails afterwards stays counted; the counters are copied into
+the in-memory row before `saveIssued` rewrites it, and `issueToken` never resets them. Then one
+transaction: `issueToken(r, RENEWAL)` + `saveIssued`, a `RECIPIENT_LINK_RENEWED` event (actor =
+recipient e-mail, request IP) and a `SIGNATURE_REMINDER_SENT` audit row in the signer's name
+(`actorResolver.signerAuthentication`). After the commit, `SignatureMailer.sendRenewal` (a
+default method that falls back to `sendReminder`) mails the registered address only.
 
 **OTP.** For `EMAIL_OTP`, `POST /otp/request` generates an all-digit code, stores only its
 SHA-256, and mails it — under two throttles enforced by one conditional `UPDATE`
@@ -151,7 +178,11 @@ images must be `data:image/…` or base64 and under the size cap; client IP come
 * **Event types** (envelope trail, rendered into the Certificate of Completion):
   `ENVELOPE_CREATED`, `ENVELOPE_SENT`, `RECIPIENT_VIEWED`, `RECIPIENT_OTP_VERIFIED`,
   `RECIPIENT_SIGNED`, `RECIPIENT_DECLINED`, `RECIPIENT_REMINDED`, `RECIPIENT_LINK_RESENT`,
-  `ENVELOPE_COMPLETED`, `ENVELOPE_CANCELLED`, `ENVELOPE_EXPIRED`.
+  `RECIPIENT_LINK_RENEWED`, `ENVELOPE_COMPLETED`, `ENVELOPE_CANCELLED`, `ENVELOPE_EXPIRED`.
+* **Replaced-link purge.** `SignatureExpirySweeper.purgeRetiredLinks`, daily at
+  `openfilz.signature.link-renewal.purge-cron`, self-guarded on `openfilz.signature.active`: one
+  `DELETE … USING` drops the retired hashes of envelopes closed (`updated_at`) or past
+  `expires_at` for longer than `link-renewal.retention`. Safe from several replicas.
 * **`GET /api/v1/settings`** exposes the e-Sign fields the web app depends on:
   `signatureActive` (boolean) drives the *Signatures* menu and the *Request signature*
   document action; `signatureAuthMethods` (string list) is the set of recipient

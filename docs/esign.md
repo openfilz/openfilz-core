@@ -23,7 +23,8 @@ offline: no call to any `*.openfilz.com` service is made unless you explicitly c
 | **Drafts** | `send: false` on create stores the envelope as `DRAFT` and sends nothing. `POST /signatures/{id}/send` re-issues every token and mails the invitations. |
 | **Templates** | Reusable named roles + fields (stored as JSON) with an optional default document. Instantiating binds each role to a real person. |
 | **Email OTP** | Opt-in per recipient (`authMethod: EMAIL_OTP`). The signer must request and verify a numeric code before the link reveals anything beyond the envelope title: the document, the fields and `/sign` all wait for it (see [§5](#5-security-model)). |
-| **Resend** | `POST /signatures/{id}/recipients/{rid}/resend` mints a new token — the previous link stops working immediately — and re-mails it. It counts as a reminder (`reminderCount++`, `RECIPIENT_REMINDED` event, `SIGNATURE_REMINDER_SENT` audit action). |
+| **Resend** | `POST /signatures/{id}/recipients/{rid}/resend` mints a new token (the previous link stops signing immediately, and says it was replaced) and re-mails it. It counts as a reminder (`reminderCount++`, `RECIPIENT_LINK_RESENT` event, `SIGNATURE_REMINDER_SENT` audit action). |
+| **Replaced links** | A link replaced by a newer one (resend, reminder, link copy, next sequential group, renewal) does not read as "invalid or expired": it says when the newer link went out and to which masked address (`s•••@example.com`). With `link-renewal.enabled`, the signer can also ask for a new link from it, mailed to the registered address only ([§3.3](#33-replaced-links)). |
 | **Expiry sweeper** | A scheduled job flips `SENT` envelopes past `expiresAt` to `EXPIRED` and revokes their signing links. The public endpoints treat an envelope past `expiresAt` as expired regardless (`410` on every action, status-only view), so the sweeper is there to make the *status column* converge for listings, metrics, audit and webhooks. |
 | **Certificate of Completion** | A page appended to the signed PDF listing every signer with timestamps, IP and OTP method, the SHA-256 of the original document, and the full append-only event trail. Stamps and certificate are written in Liberation Sans (SIL OFL 1.1, bundled in `openfilz-api` under `fonts/liberation/`), embedded as a subset: Latin, Greek and Cyrillic names render as typed; characters outside the font (CJK, emoji) print as `?`. |
 | **Seal** | Once every SIGNER has signed, the stamped PDF gets a PAdES signature over the whole document (see [§4](#4-seal-providers)). |
@@ -109,7 +110,20 @@ Applies to recipients with a one-time code (`EMAIL_OTP`).
 `length`, `valid-minutes` and `max-attempts` *are* present in the shipped YAML but as literal
 values, so overriding them goes through relaxed binding; the other three have env vars.
 
-### 3.3 Seal
+### 3.3 Replaced links
+
+A replaced link always says it was replaced (`410`, see [§6](#6-rest-api)). These settings govern
+the "send me a new link" button it can offer.
+
+| Property | Env var | Default | What it does |
+|---|---|---|---|
+| `openfilz.signature.link-renewal.enabled` | `OPENFILZ_SIGNATURE_LINK_RENEWAL_ENABLED` | `false` | Lets a replaced link mail a new one to the recipient's registered address (`POST /renew`). Off: the page says "ask the sender" with the sender's address, and `/renew` answers `404`. Runtime toggle. |
+| `openfilz.signature.link-renewal.cooldown` | `OPENFILZ_SIGNATURE_LINK_RENEWAL_COOLDOWN` | `10m` | Minimum delay between two renewals of the same recipient (`429 RENEW_COOLDOWN` + `Retry-After`). `0` = none. |
+| `openfilz.signature.link-renewal.max-per-recipient` | `OPENFILZ_SIGNATURE_LINK_RENEWAL_MAX_PER_RECIPIENT` | `5` | Renewals one recipient may request, ever; a sender resend does not reset it (`429 RENEW_EXHAUSTED`). `0` = unlimited. |
+| `openfilz.signature.link-renewal.retention` | `OPENFILZ_SIGNATURE_LINK_RENEWAL_RETENTION` | `90d` | How long replaced links are remembered once the envelope is closed or past its deadline; past it they answer `404` like an unknown link. |
+| `openfilz.signature.link-renewal.purge-cron` | `OPENFILZ_SIGNATURE_LINK_RENEWAL_PURGE_CRON` | `0 30 3 * * ?` | When the daily purge of old replaced links runs. |
+
+### 3.4 Seal
 
 | Property | Env var | Default | What it does |
 |---|---|---|---|
@@ -148,7 +162,7 @@ values, so overriding them goes through relaxed binding; the other three have en
 > signer gets a 503 asking to try again shortly, and nothing is sealed with another identity. It is
 > meant for a seal key the in-process sealer cannot use (an HSM, a cloud signing service).
 
-### 3.4 Mail
+### 3.5 Mail
 
 | Property | Env var | Default | What it does |
 |---|---|---|---|
@@ -213,9 +227,17 @@ previously sealed PDFs keep verifying against the old certificate.
 - **Closed means closed.** Once an envelope is completed, declined, cancelled or expired, every link
   of it is revoked: the page can only say so (`410 Gone` on every action). The signed PDF reaches
   the parties by e-mail, never through a dead link.
-- **Resending kills the previous link.** A resend, the next group of a sequential envelope and a
-  reminder all issue a fresh token; the old one stops working immediately, and the OTP step must be
-  passed again.
+- **Resending kills the previous link for signing.** A resend, a link copy, the next group of a
+  sequential envelope, a reminder and a renewal all issue a fresh token; the old one stops opening
+  the document, the code step and `/sign` immediately, and the OTP step must be passed again on the
+  new link. The old link still says it was *replaced* (when, and to which masked address) and,
+  with `link-renewal.enabled`, can ask for a new link mailed to the **registered** address (never
+  another). Only the hash of a replaced token is kept. On a closed envelope, or once its recipient
+  has signed or declined, a replaced link gets the two statuses and nothing else (no title, no
+  addresses). A replaced link records nothing: no `VIEWED`, no event, no IP. Renewals are
+  throttled per recipient in the database (cooldown + lifetime cap); each one replaces the
+  signer's current link too, so whoever holds an old link can at worst send the signer a few
+  mails, never get a link. A sender who fears a leaked link cancels the envelope.
 - **Roles.** Reading envelopes and templates needs `READER` or `CONTRIBUTOR`; creating or changing
   them needs `CONTRIBUTOR` — plus `SIGN_REQUESTER` when `require-requester-role` is on. In the
   Community Edition any contributor may send any active PDF (there are no per-document
@@ -237,10 +259,10 @@ previously sealed PDFs keep verifying against the old certificate.
 | `POST` | `/signatures/{id}/send` | `DRAFT → SENT`; every token is re-issued. `409` if already sent. |
 | `GET` | `/signatures?status=` | Envelopes I sent, newest first. |
 | `GET` | `/signatures/to-sign` | `SENT` envelopes where I am a pending/viewed SIGNER (matched by e-mail). |
-| `GET` | `/signatures/{id}` | `SignatureEnvelopeDTO` — recipients with their fields and values. |
+| `GET` | `/signatures/{id}` | `SignatureEnvelopeDTO`: recipients with their fields and values, `reminderCount`, and `linkIssuedAt` / `linkIssuedBy` (when and why the current link was issued: `INVITATION`, `REMINDER`, `RESEND`, `COPY`, `RENEWAL`). |
 | `GET` | `/signatures/{id}/events` | The append-only event trail (`SignatureEventDTO[]`). |
 | `POST` | `/signatures/{id}/cancel` | Non-terminal envelopes only. |
-| `POST` | `/signatures/{id}/recipients/{rid}/resend` | New token, previous link dead, reminder mail sent. |
+| `POST` | `/signatures/{id}/recipients/{rid}/resend` | New token, previous link replaced, reminder mail sent. |
 | `GET` | `/signatures/{id}/signed-document` | Streams the sealed PDF (`application/pdf`, initiator only). |
 
 ### Templates — `/api/v1/signature-templates`
@@ -253,7 +275,8 @@ previously sealed PDFs keep verifying against the old certificate.
 | Method | Path | Notes |
 |---|---|---|
 | `GET` | `` | `PublicSignatureView`: envelope, this recipient, their fields, other recipients' filled fields as placements (no values), `myTurn`, `otpRequired`. Status-only before the OTP step and once the envelope is closed (§5). |
-| `POST` | `/viewed` | Records the open (IP + user-agent) and flips the recipient to `VIEWED`; same view as `GET`. Records nothing on a closed envelope. |
+| `POST` | `/viewed` | Records the open (IP + user-agent) and flips the recipient to `VIEWED`; same view as `GET`. Records nothing on a closed envelope, nor for a replaced link. |
+| `POST` | `/renew` | From a **replaced** link: mails a new link to the registered address, `202 { "maskedEmail" }`. `404` unknown link or `link-renewal` off, `409` current link or not the recipient's turn, `410 ENVELOPE_CLOSED`, `429 RENEW_COOLDOWN` (`retryAfterSeconds`, `Retry-After`) or `RENEW_EXHAUSTED` (`senderEmail`). No body. |
 | `GET` | `/document` | The source PDF, inline. `403` until the recipient's OTP step is passed, `410` once the envelope is closed. |
 | `POST` | `/otp/request` | `202`. `429` during the cooldown or past the per-link cap, `501` if this deployment has no sender for the recipient's `authMethod`. |
 | `POST` | `/otp/verify` | Body `{ "code": "123456" }`. `403` wrong, `410` no / expired code, `429` attempts exhausted. |
@@ -261,6 +284,16 @@ previously sealed PDFs keep verifying against the old certificate.
 | `POST` | `/decline` | Optional `{ "reason": "…" }`; voids the envelope (links revoked) and alerts the initiator. Requires the OTP step when the recipient has one. |
 
 Every action above answers `410 Gone` once the envelope is terminal, past its deadline, or the token revoked.
+
+**A replaced link** (`GET` and `/viewed` only; every action answers `404` to it) gets `410 Gone`
+with a JSON body:
+
+- open envelope: `{ "reason": "LINK_REPLACED", "replacedAt", "replacedBy", "maskedEmail", "renewable", "retryAfterSeconds", "senderEmail" }`
+  where `replacedBy` is why the newest link went out (`REMINDER`, `RESEND`, `COPY`, `INVITATION`,
+  `RENEWAL`); `senderEmail` is set whenever `renewable` is false (renewal off, cap reached, not
+  the recipient's turn yet);
+- closed envelope, or recipient who signed or declined: `{ "reason": "ENVELOPE_CLOSED", "envelopeStatus", "recipientStatus" }`
+  and nothing else. `envelopeStatus` is `EXPIRED` as soon as the deadline passes.
 
 ### Example — create and send an envelope
 
@@ -308,8 +341,13 @@ Returns the envelope with `status: "SENT"`. Add `"send": false` to get a `DRAFT`
   `SIGNATURE_TEMPLATE_CREATED`, `SIGNATURE_TEMPLATE_DELETED`.
 - **Envelope trail** (shown in the Certificate of Completion): `ENVELOPE_CREATED`, `ENVELOPE_SENT`,
   `RECIPIENT_VIEWED`, `RECIPIENT_OTP_VERIFIED`, `RECIPIENT_SIGNED`, `RECIPIENT_DECLINED`,
-  `RECIPIENT_REMINDED`, `RECIPIENT_LINK_RESENT`, `ENVELOPE_COMPLETED`, `ENVELOPE_CANCELLED`,
-  `ENVELOPE_EXPIRED`.
+  `RECIPIENT_REMINDED`, `RECIPIENT_LINK_RESENT`, `RECIPIENT_LINK_RENEWED` (the signer asked for a
+  new link; actor = the recipient, with the request's IP), `ENVELOPE_COMPLETED`,
+  `ENVELOPE_CANCELLED`, `ENVELOPE_EXPIRED`. A renewal is also audited as `SIGNATURE_REMINDER_SENT`
+  in the signer's name (it does not raise `reminderCount`).
+- **Replaced links purge.** Once a day (`link-renewal.purge-cron`) the hashes of replaced links
+  of envelopes closed (or past their deadline) for longer than `link-renewal.retention` are
+  deleted; those links then answer `404`.
 - **A failed signature is retried safely.** If sealing fails, the signature is not recorded and the
   signer simply tries again; two last signers finishing at the same moment cannot both complete the
   envelope.

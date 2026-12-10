@@ -47,6 +47,12 @@ public class CapturingSignatureMailer implements SignatureMailer {
     }
 
     @Override
+    public void sendRenewal(SignatureEnvelope env, SignatureRecipient r, String documentName, String link) {
+        sent.add(new Sent("renewal", env.getId(), r.getRecipientEmail(), link, null, null, null));
+        latestLink.put(key(env, r.getRecipientEmail()), link);
+    }
+
+    @Override
     public void sendOtp(SignatureEnvelope env, SignatureRecipient r, String code, int validMinutes) {
         sent.add(new Sent("otp", env.getId(), r.getRecipientEmail(), null, code, null, null));
         latestOtp.put(key(env, r.getRecipientEmail()), code);

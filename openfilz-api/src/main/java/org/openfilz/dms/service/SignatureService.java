@@ -4,6 +4,7 @@ import org.openfilz.dms.dto.signature.ApplySignatureRequest;
 import org.openfilz.dms.dto.signature.CreateSignatureEnvelopeRequest;
 import org.openfilz.dms.dto.signature.DeclineSignatureRequest;
 import org.openfilz.dms.dto.signature.PublicSignatureView;
+import org.openfilz.dms.dto.signature.SigningLinkRenewal;
 import org.openfilz.dms.dto.signature.SignatureEnvelopeDTO;
 import org.openfilz.dms.dto.signature.SignatureEventDTO;
 import org.openfilz.dms.enums.SignatureEnvelopeStatus;
@@ -79,10 +80,20 @@ public interface SignatureService {
 
     Mono<PublicSignatureView> decline(String rawToken, DeclineSignatureRequest req, String ip);
 
+    /**
+     * New link for the recipient a <em>replaced</em> link belonged to, mailed to the recipient's
+     * registered address only. Throttled per recipient; off unless
+     * {@code openfilz.signature.link-renewal.enabled}.
+     */
+    Mono<SigningLinkRenewal> renewLink(String rawToken, String ip);
+
     // ── Schedulers ──────────────────────────────────────────────────────
     /** SENT → EXPIRED for envelopes past their deadline. Returns the number of envelopes expired. */
     Mono<Integer> sweepExpired();
 
     /** Reminder emails for SENT envelopes whose cadence elapsed. Returns the number of recipients reminded. */
     Mono<Integer> sendDueReminders();
+
+    /** Forgets replaced links of envelopes closed for longer than the retention. Returns the rows removed. */
+    Mono<Long> purgeRetiredLinks();
 }

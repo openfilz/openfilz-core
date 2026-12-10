@@ -17,6 +17,8 @@ import org.openfilz.dms.dto.signature.SignatureFieldInput;
 import org.openfilz.dms.dto.signature.SignatureFieldValue;
 import org.openfilz.dms.dto.signature.SignatureRecipientDTO;
 import org.openfilz.dms.dto.signature.SignatureRecipientInput;
+import org.openfilz.dms.dto.signature.SigningLinkRenewal;
+import org.openfilz.dms.dto.signature.SigningLinkStatus;
 import org.openfilz.dms.entity.Document;
 import org.openfilz.dms.entity.SignatureEnvelope;
 import org.openfilz.dms.entity.SignatureEvent;
@@ -28,8 +30,10 @@ import org.openfilz.dms.enums.SignatureAuthMethod;
 import org.openfilz.dms.enums.SignatureEnvelopeStatus;
 import org.openfilz.dms.enums.SignatureEventType;
 import org.openfilz.dms.enums.SignatureFieldType;
+import org.openfilz.dms.enums.SignatureLinkReason;
 import org.openfilz.dms.enums.SignatureRecipientRole;
 import org.openfilz.dms.enums.SignatureRecipientStatus;
+import org.openfilz.dms.exception.SigningLinkException;
 import org.openfilz.dms.repository.DocumentRepository;
 import org.openfilz.dms.repository.SignatureEnvelopeRepository;
 import org.openfilz.dms.repository.SignatureEventRepository;
@@ -295,10 +299,12 @@ public class SignatureServiceImpl implements SignatureService {
                                 env.setSentAt(now);
                                 env.setUpdatedAt(now);
                                 env.setCurrentOrder(firstActionableOrder(recipients));
-                                // Re-issue every token so the invitation carries a fresh link.
-                                List<RecipientWithToken> withTokens = recipients.stream().map(this::issueToken).toList();
+                                // Re-issue every token so the invitation carries a fresh link. A draft's token never
+                                // left the server (no mail, and a link copy needs a sent envelope): nothing to retire.
+                                List<RecipientWithToken> withTokens = recipients.stream()
+                                        .map(r -> issueToken(r, SignatureLinkReason.INVITATION, false)).toList();
                                 return envelopeRepo.save(env)
-                                        .thenMany(Flux.fromIterable(withTokens).concatMap(rt -> recipientRepo.save(rt.recipient())))
+                                        .thenMany(Flux.fromIterable(withTokens).concatMap(this::saveIssued))
                                         .then(event(envelopeId, SignatureEventType.ENVELOPE_SENT, initiatorEmail,
                                                 env.getOriginalSha256(), null, recipients.size() + " recipient(s)"))
                                         .then(auditService.logAction(AuditAction.SIGNATURE_ENVELOPE_SENT, DocumentType.FILE, env.getSourceDocId(), SignatureAudit.of(env)))
@@ -383,12 +389,11 @@ public class SignatureServiceImpl implements SignatureService {
                                     return Mono.error(new ResponseStatusException(HttpStatus.CONFLICT,
                                             "Recipient has already " + r.getStatus()));
                                 }
-                                RecipientWithToken rt = issueToken(r);
+                                RecipientWithToken rt = issueToken(r, SignatureLinkReason.RESEND);
                                 r.setReminderCount(r.getReminderCount() + 1);
-                                r.setOtpVerifiedAt(null);   // a fresh link restarts the OTP step
                                 env.setLastRemindedAt(OffsetDateTime.now());
                                 env.setUpdatedAt(OffsetDateTime.now());
-                                return recipientRepo.save(r)
+                                return saveIssued(rt)
                                         .then(envelopeRepo.save(env))
                                         .then(event(envelopeId, SignatureEventType.RECIPIENT_LINK_RESENT, initiatorEmail,
                                                 null, null, r.getRecipientEmail()))
@@ -415,11 +420,184 @@ public class SignatureServiceImpl implements SignatureService {
                                     return Mono.error(new ResponseStatusException(HttpStatus.CONFLICT,
                                             "Recipient has already " + r.getStatus()));
                                 }
-                                String raw = issueToken(r).rawToken();
-                                return recipientRepo.save(r).as(tx::transactional)
+                                RecipientWithToken rt = issueToken(r, SignatureLinkReason.COPY);
+                                String raw = rt.rawToken();
+                                return saveIssued(rt).as(tx::transactional)
                                         .thenReturn(new SigningLink(r.getId(), raw, signLink(raw)));
                             });
                 });
+    }
+
+    // ═════════════════════════════════════════════════════════════════════
+    //  Replaced links: what an old link says, and the signer's renewal
+    // ═════════════════════════════════════════════════════════════════════
+
+    /**
+     * Sends a new link to the recipient a <em>replaced</em> link belonged to, at the recipient's
+     * registered address only (the request has no body). Refused with {@code 404} when the
+     * feature is off or the token is unknown, {@code 409} for a current token (it already works)
+     * or a recipient who cannot act yet, {@code 410} once the envelope is closed, {@code 429}
+     * under the cooldown ({@code RENEW_COOLDOWN}) or past the lifetime cap ({@code RENEW_EXHAUSTED}).
+     */
+    @Override
+    public Mono<SigningLinkRenewal> renewLink(String rawToken, String ip) {
+        if (!props.getLinkRenewal().isEnabled()) {
+            return Mono.error(new ResponseStatusException(HttpStatus.NOT_FOUND, "Link renewal is disabled"));
+        }
+        if (rawToken == null || rawToken.isBlank()) {
+            return Mono.error(new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Missing token"));
+        }
+        String hash = sha256(rawToken);
+        return recipientRepo.findByTokenHash(hash)
+                .flatMap(current -> Mono.<SignatureRecipient>error(new ResponseStatusException(HttpStatus.CONFLICT,
+                        "This signing link is the current one")))
+                .switchIfEmpty(Mono.defer(() -> recipientRepo.findByRetiredTokenHash(hash)))
+                .switchIfEmpty(Mono.error(invalidLink()))
+                .flatMap(r -> envelopeRepo.findById(r.getEnvelopeId())
+                        .switchIfEmpty(Mono.error(invalidLink()))
+                        .flatMap(env -> renew(env, r, ip)));
+    }
+
+    private Mono<SigningLinkRenewal> renew(SignatureEnvelope env, SignatureRecipient r, String ip) {
+        if (isClosedForReplacedLink(env, r)) {
+            return Mono.error(new SigningLinkException(HttpStatus.GONE, SigningLinkStatus.closed(effectiveStatus(env), r.getStatus())));
+        }
+        if (!r.isActionable() || !isTurnOf(env, r)) {
+            return Mono.error(new ResponseStatusException(HttpStatus.CONFLICT,
+                    "This recipient cannot ask for a new link: ask the sender"));
+        }
+        int max = renewalCap();
+        OffsetDateTime now = OffsetDateTime.now();
+        long cooldownMs = renewalCooldownMillis();
+        // Fast path on the row we hold; the UPDATE below re-checks both rules atomically.
+        if (r.getLinkRenewCount() >= max) {
+            return Mono.error(renewExhausted(env));
+        }
+        long wait = renewalWaitSeconds(r, now);
+        if (wait > 0) {
+            return Mono.error(renewCooldown(wait));
+        }
+        OffsetDateTime notBefore = now.minus(cooldownMs, ChronoUnit.MILLIS);
+        return recipientRepo.reserveLinkRenewal(r.getId(), max, notBefore, now)
+                .defaultIfEmpty(0)
+                .flatMap(rows -> {
+                    if (rows == 0) {
+                        // Lost a race with a parallel request for the same recipient.
+                        return Mono.<SigningLinkRenewal>error(r.getLinkRenewCount() + 1 >= max ? renewExhausted(env)
+                                : renewCooldown(Math.max(1, cooldownMs / 1000)));
+                    }
+                    // Mirror the reservation in memory. The save below does not write these two columns
+                    // (read-only on the entity): a stale row can never lower the count or reopen the cooldown.
+                    r.setLinkRenewAt(now);
+                    r.setLinkRenewCount(r.getLinkRenewCount() + 1);
+                    RecipientWithToken rt = issueToken(r, SignatureLinkReason.RENEWAL);
+                    return saveIssued(rt)
+                            .then(event(env.getId(), SignatureEventType.RECIPIENT_LINK_RENEWED, r.getRecipientEmail(),
+                                    null, ip, r.getRecipientEmail()))
+                            // The endpoint has no session: the audit row is the signer's, from the security context.
+                            .then(auditService.logAction(AuditAction.SIGNATURE_REMINDER_SENT, DocumentType.FILE,
+                                            env.getSourceDocId(), SignatureAudit.of(env))
+                                    .contextWrite(ReactiveSecurityContextHolder.withAuthentication(actorResolver.signerAuthentication(r))))
+                            .as(tx::transactional)
+                            .then(documentName(env))
+                            // After the commit, to the registered address only.
+                            .doOnNext(name -> mailer.sendRenewal(env, r, name, signLink(rt.rawToken())))
+                            .thenReturn(new SigningLinkRenewal(maskEmail(r.getRecipientEmail())));
+                });
+    }
+
+    @Override
+    public Mono<Long> purgeRetiredLinks() {
+        Duration retention = props.getLinkRenewal().getRetention();
+        Duration keep = retention == null || retention.isNegative() ? Duration.ZERO : retention;
+        return recipientRepo.purgeRetiredTokens(OffsetDateTime.now().minus(keep)).defaultIfEmpty(0L);
+    }
+
+    /**
+     * Resolves a token for the two <em>view</em> calls ({@code GET} and {@code /viewed}): the
+     * current token as before; else a retired one, which always errors with {@code 410} and the
+     * reason ({@link SigningLinkStatus}); else {@code 404}. Actions never come here.
+     */
+    private Mono<SignatureRecipient> recipientByTokenOrReplaced(String rawToken) {
+        if (rawToken == null || rawToken.isBlank()) {
+            return Mono.error(new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Missing token"));
+        }
+        String hash = sha256(rawToken);
+        return recipientRepo.findByTokenHash(hash)
+                .switchIfEmpty(Mono.defer(() -> recipientRepo.findByRetiredTokenHash(hash)
+                        .flatMap(r -> envelopeRepo.findById(r.getEnvelopeId())
+                                .flatMap(env -> Mono.<SignatureRecipient>error(
+                                        new SigningLinkException(HttpStatus.GONE, replacedLinkStatus(env, r)))))))
+                .switchIfEmpty(Mono.error(invalidLink()));
+    }
+
+    /**
+     * What a replaced link may learn. Closed envelope or finished recipient: the two statuses and
+     * nothing else. Open: when and why the newer link went out, the masked address, whether a
+     * renewal is possible (and when), and the sender's address whenever it is not.
+     */
+    SigningLinkStatus replacedLinkStatus(SignatureEnvelope env, SignatureRecipient r) {
+        if (isClosedForReplacedLink(env, r)) {
+            return SigningLinkStatus.closed(effectiveStatus(env), r.getStatus());
+        }
+        OffsetDateTime now = OffsetDateTime.now();
+        boolean renewable = props.getLinkRenewal().isEnabled()
+                && r.isActionable() && isTurnOf(env, r)
+                && r.getLinkRenewCount() < renewalCap();
+        long retryAfter = renewable ? renewalWaitSeconds(r, now) : 0;
+        OffsetDateTime replacedAt = r.getTokenIssuedAt() != null ? r.getTokenIssuedAt() : env.getSentAt();
+        SignatureLinkReason replacedBy = r.getTokenIssuedBy() != null ? r.getTokenIssuedBy() : SignatureLinkReason.INVITATION;
+        return SigningLinkStatus.replaced(replacedAt, replacedBy, maskEmail(r.getRecipientEmail()),
+                renewable, retryAfter, renewable ? null : env.getInitiatorEmail());
+    }
+
+    /** A replaced link of a closed envelope (terminal, past its deadline, links revoked) or of a recipient who is done. */
+    private static boolean isClosedForReplacedLink(SignatureEnvelope env, SignatureRecipient r) {
+        return isClosedForSigner(env, r) || env.getStatus() != SignatureEnvelopeStatus.SENT
+                || r.getStatus() == SignatureRecipientStatus.SIGNED || r.getStatus() == SignatureRecipientStatus.DECLINED;
+    }
+
+    private static boolean isTurnOf(SignatureEnvelope env, SignatureRecipient r) {
+        return !env.isSequential() || r.getOrderIndex() == env.getCurrentOrder();
+    }
+
+    private int renewalCap() {
+        int max = props.getLinkRenewal().getMaxPerRecipient();
+        return max <= 0 ? Integer.MAX_VALUE : max;
+    }
+
+    private long renewalCooldownMillis() {
+        Duration cooldown = props.getLinkRenewal().getCooldown();
+        return cooldown == null || cooldown.isNegative() ? 0 : cooldown.toMillis();
+    }
+
+    /** Seconds before this recipient may renew again (0 = now). */
+    private long renewalWaitSeconds(SignatureRecipient r, OffsetDateTime now) {
+        long cooldownMs = renewalCooldownMillis();
+        if (cooldownMs <= 0 || r.getLinkRenewAt() == null) return 0;
+        OffsetDateTime next = r.getLinkRenewAt().plus(cooldownMs, ChronoUnit.MILLIS);
+        if (!next.isAfter(now)) return 0;
+        return Math.max(1, (Duration.between(now, next).toMillis() + 999) / 1000);
+    }
+
+    private static SigningLinkException renewCooldown(long retryAfterSeconds) {
+        return new SigningLinkException(HttpStatus.TOO_MANY_REQUESTS, SigningLinkStatus.cooldown(retryAfterSeconds));
+    }
+
+    private static SigningLinkException renewExhausted(SignatureEnvelope env) {
+        return new SigningLinkException(HttpStatus.TOO_MANY_REQUESTS, SigningLinkStatus.exhausted(env.getInitiatorEmail()));
+    }
+
+    private static ResponseStatusException invalidLink() {
+        return new ResponseStatusException(HttpStatus.NOT_FOUND, "Invalid or expired signing link");
+    }
+
+    /** {@code sam@example.com} → {@code s•••@example.com}; no domain → {@code •••}. */
+    static String maskEmail(String email) {
+        if (email == null || email.isBlank()) return "•••";
+        int at = email.indexOf('@');
+        if (at <= 0) return "•••";
+        return email.charAt(0) + "•••" + email.substring(at);
     }
 
     @Override
@@ -436,7 +614,7 @@ public class SignatureServiceImpl implements SignatureService {
 
     @Override
     public Mono<PublicSignatureView> getByToken(String rawToken) {
-        return recipientByToken(rawToken).flatMap(this::publicView);
+        return recipientByTokenOrReplaced(rawToken).flatMap(this::publicView);
     }
 
     @Override
@@ -452,7 +630,8 @@ public class SignatureServiceImpl implements SignatureService {
 
     @Override
     public Mono<PublicSignatureView> recordView(String rawToken, String ip, String userAgent) {
-        return recipientByToken(rawToken)
+        // A replaced link records nothing: it errors out (410) before any status, event or IP is written.
+        return recipientByTokenOrReplaced(rawToken)
                 .flatMap(r -> envelopeRepo.findById(r.getEnvelopeId())
                         .switchIfEmpty(Mono.error(new ResponseStatusException(HttpStatus.NOT_FOUND, "Envelope not found")))
                         .flatMap(env -> {
@@ -751,10 +930,11 @@ public class SignatureServiceImpl implements SignatureService {
                     // Mint fresh tokens for the newly unlocked signers and invite them.
                     List<RecipientWithToken> unlocked = recipients.stream()
                             .filter(x -> x.isActionable() && x.getOrderIndex() == next)
-                            .map(this::issueToken)
+                            // The sender may have copied their link before their turn: retire it.
+                            .map(x -> issueToken(x, SignatureLinkReason.INVITATION))
                             .toList();
                     return envelopeRepo.save(env)
-                            .thenMany(Flux.fromIterable(unlocked).concatMap(rt -> recipientRepo.save(rt.recipient())))
+                            .thenMany(Flux.fromIterable(unlocked).concatMap(this::saveIssued))
                             .then()
                             .as(tx::transactional)
                             .thenReturn(new Transition(null, Mono.defer(() -> documentName(env)
@@ -935,15 +1115,14 @@ public class SignatureServiceImpl implements SignatureService {
                             List<RecipientWithToken> due = recipients.stream()
                                     .filter(r -> r.isActionable() && (!env.isSequential() || r.getOrderIndex() == env.getCurrentOrder()))
                                     .map(r -> {
-                                        RecipientWithToken rt = issueToken(r);
+                                        RecipientWithToken rt = issueToken(r, SignatureLinkReason.REMINDER);
                                         r.setReminderCount(r.getReminderCount() + 1);
-                                        r.setOtpVerifiedAt(null);
                                         return rt;
                                     }).toList();
                             env.setLastRemindedAt(OffsetDateTime.now());
                             env.setUpdatedAt(OffsetDateTime.now());
                             return envelopeRepo.save(env)
-                                    .thenMany(Flux.fromIterable(due).concatMap(rt -> recipientRepo.save(rt.recipient())))
+                                    .thenMany(Flux.fromIterable(due).concatMap(this::saveIssued))
                                     .thenMany(Flux.fromIterable(due).concatMap(rt -> event(env.getId(),
                                             SignatureEventType.RECIPIENT_REMINDED, "system", null, null, rt.recipient().getRecipientEmail())))
                                     .then(due.isEmpty() ? Mono.empty() : actorResolver.requesterAuthentication(env)
@@ -962,20 +1141,51 @@ public class SignatureServiceImpl implements SignatureService {
     //  Helpers
     // ═════════════════════════════════════════════════════════════════════
 
-    private record RecipientWithToken(SignatureRecipient recipient, String rawToken) {}
+    /**
+     * A recipient with its freshly minted raw token, and the hash of the link it replaces
+     * ({@code null} when there is nothing to retire). Saved through {@link #saveIssued}.
+     */
+    record RecipientWithToken(SignatureRecipient recipient, String rawToken, String retiredHash) {
+        RecipientWithToken(SignatureRecipient recipient, String rawToken) {
+            this(recipient, rawToken, null);
+        }
+    }
+
+    private RecipientWithToken issueToken(SignatureRecipient r, SignatureLinkReason by) {
+        return issueToken(r, by, true);
+    }
 
     /**
-     * Re-issues the signing link of a recipient: new token (the previous link stops resolving),
-     * revocation lifted, and the per-link OTP request throttle starts over. Every writer that
-     * rotates a token goes through here.
+     * Re-issues the signing link of a recipient: new token (the previous link stops signing),
+     * revocation lifted, the per-link OTP request throttle starts over and the OTP step must be
+     * passed again. Records when and why the link was issued. Every writer that rotates a token
+     * goes through here, then saves through {@link #saveIssued}. Synchronous and in memory only,
+     * so it can run inside a stream; the renewal throttle ({@code link_renew_*}) is left alone.
+     *
+     * @param retire keep the previous hash so the old link can say it was replaced
      */
-    private RecipientWithToken issueToken(SignatureRecipient r) {
+    RecipientWithToken issueToken(SignatureRecipient r, SignatureLinkReason by, boolean retire) {
+        String previous = r.getTokenHash();
         String raw = newRawToken();
         r.setTokenHash(sha256(raw));
         r.setTokenRevoked(false);
         r.setOtpRequestedAt(null);
         r.setOtpRequestCount(0);
-        return new RecipientWithToken(r, raw);
+        r.setOtpVerifiedAt(null);
+        r.setTokenIssuedAt(OffsetDateTime.now());
+        r.setTokenIssuedBy(by);
+        return new RecipientWithToken(r, raw, retire ? previous : null);
+    }
+
+    /** Saves a re-issued recipient and retires the hash of the link it replaced, in the caller's transaction. */
+    private Mono<Void> saveIssued(RecipientWithToken rt) {
+        SignatureRecipient r = rt.recipient();
+        Mono<Void> save = recipientRepo.save(r).then();
+        if (rt.retiredHash() == null) {
+            return save;
+        }
+        return save.then(recipientRepo.retireToken(rt.retiredHash(), r.getId(), r.getTokenIssuedAt(),
+                r.getTokenIssuedBy().name())).then();
     }
 
     private void validateRecipients(CreateSignatureEnvelopeRequest req, int pages) {
@@ -1179,6 +1389,8 @@ public class SignatureServiceImpl implements SignatureService {
                 .sortOrder(position)
                 .status(SignatureRecipientStatus.PENDING)
                 .tokenHash(sha256(rawToken))
+                .tokenIssuedAt(OffsetDateTime.now())
+                .tokenIssuedBy(SignatureLinkReason.INVITATION)
                 .build();
         // legacy mirror: first SIGNATURE placement
         in.effectiveFields().stream().filter(f -> f.type() == SignatureFieldType.SIGNATURE).findFirst().ifPresent(f -> {
@@ -1215,7 +1427,7 @@ public class SignatureServiceImpl implements SignatureService {
             return Mono.error(new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Missing token"));
         }
         return recipientRepo.findByTokenHash(sha256(rawToken))
-                .switchIfEmpty(Mono.error(new ResponseStatusException(HttpStatus.NOT_FOUND, "Invalid or expired signing link")));
+                .switchIfEmpty(Mono.error(invalidLink()));
     }
 
     private record TokenResolution(SignatureRecipient recipient, SignatureEnvelope envelope) {}
