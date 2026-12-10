@@ -31,4 +31,20 @@ public class SignatureExpirySweeper {
                 .doOnError(err -> log.error("[e-sign] expiry sweeper failed", err))
                 .subscribe();
     }
+
+    /**
+     * Once a day: forgets the replaced links of envelopes closed (or past their deadline) for
+     * longer than {@code openfilz.signature.link-renewal.retention}. Past that, an old link answers
+     * like an unknown one. Separate from {@link #sweep}, which runs every few minutes.
+     */
+    @Scheduled(cron = "${openfilz.signature.link-renewal.purge-cron:0 30 3 * * ?}")
+    public void purgeRetiredLinks() {
+        if (!props.isActive()) return;
+        service.purgeRetiredLinks()
+                .doOnNext(n -> {
+                    if (n > 0) log.info("[e-sign] purged {} replaced signing link(s)", n);
+                })
+                .doOnError(err -> log.error("[e-sign] replaced-link purge failed", err))
+                .subscribe();
+    }
 }

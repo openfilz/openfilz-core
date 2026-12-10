@@ -56,4 +56,26 @@ class SignatureExpirySweeperTest {
         assertThatCode(sweeper::sweep).doesNotThrowAnyException();
         verify(service).sweepExpired();
     }
+
+    @Test
+    void purge_inactive_doesNothing() {
+        props.setActive(false);
+        sweeper.purgeRetiredLinks();
+        verifyNoInteractions(service);
+    }
+
+    @Test
+    void purge_active_subscribes_andSwallowsErrors() {
+        props.setActive(true);
+        AtomicInteger subscriptions = new AtomicInteger();
+        when(service.purgeRetiredLinks()).thenReturn(Mono.fromSupplier(() -> {
+            subscriptions.incrementAndGet();
+            return 4L;
+        }));
+        sweeper.purgeRetiredLinks();
+        assertThat(subscriptions.get()).isEqualTo(1);
+
+        when(service.purgeRetiredLinks()).thenReturn(Mono.error(new IllegalStateException("db down")));
+        assertThatCode(sweeper::purgeRetiredLinks).doesNotThrowAnyException();
+    }
 }

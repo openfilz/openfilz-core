@@ -10,6 +10,8 @@ public enum SignatureEventType {
     RECIPIENT_DECLINED,
     RECIPIENT_REMINDED,
     RECIPIENT_LINK_RESENT,
+    /** The signer asked for a new link from a replaced one (actor = the recipient). */
+    RECIPIENT_LINK_RENEWED,
     ENVELOPE_COMPLETED,
     ENVELOPE_CANCELLED,
     ENVELOPE_EXPIRED

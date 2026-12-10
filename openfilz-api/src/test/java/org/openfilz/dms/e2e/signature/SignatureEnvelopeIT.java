@@ -278,7 +278,7 @@ class SignatureEnvelopeIT extends AbstractSignatureIT {
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + contributor)
                 .exchange().expectStatus().isEqualTo(409);
 
-        // Resend: old token revoked, new one works, reminder counted.
+        // Resend: old token replaced (it says so, and can sign nothing), new one works, reminder counted.
         UUID recipientId = sent.recipients().getFirst().id();
         SignatureEnvelopeDTO afterResend = getWebTestClient().post()
                 .uri(SIG + "/" + draft.id() + "/recipients/" + recipientId + "/resend")
@@ -290,7 +290,9 @@ class SignatureEnvelopeIT extends AbstractSignatureIT {
         String secondToken = mails().tokenFor(draft.id(), "dana@example.com");
         assertThat(secondToken).isNotEqualTo(firstToken);
         getWebTestClient().get().uri(u -> u.path(PUB).queryParam("token", firstToken).build())
-                .exchange().expectStatus().isNotFound();
+                .exchange().expectStatus().isEqualTo(410)
+                .expectBody().jsonPath("$.reason").isEqualTo("LINK_REPLACED");
+        signRaw(firstToken, new ApplySignatureRequest(null, "Dana", null)).expectStatus().isNotFound();
         assertThat(view(secondToken).recipientEmail()).isEqualTo("dana@example.com");
 
         // Cancel voids the envelope; the signer is told it is gone.

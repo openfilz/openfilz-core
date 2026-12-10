@@ -1,6 +1,9 @@
 package org.openfilz.dms.controller.rest;
 
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -9,8 +12,11 @@ import org.openfilz.dms.config.SignatureProperties;
 import org.openfilz.dms.dto.signature.ApplySignatureRequest;
 import org.openfilz.dms.dto.signature.DeclineSignatureRequest;
 import org.openfilz.dms.dto.signature.PublicSignatureView;
+import org.openfilz.dms.dto.signature.SigningLinkRenewal;
+import org.openfilz.dms.dto.signature.SigningLinkStatus;
 import org.openfilz.dms.dto.signature.VerifyOtpRequest;
 import org.openfilz.dms.service.SignatureService;
+import org.springframework.aot.hint.annotation.RegisterReflectionForBinding;
 import org.springframework.core.io.Resource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -38,6 +44,7 @@ import reactor.core.publisher.Mono;
 @RestController
 @RequestMapping(RestApiVersion.API_PREFIX + RestApiVersion.ENDPOINT_PUBLIC_SIGNATURES)
 @RequiredArgsConstructor
+@RegisterReflectionForBinding(SigningLinkStatus.class)
 @Tag(name = "e-Sign — Public", description = "Token-only signing flow for recipients.")
 public class PublicSignatureController {
 
@@ -46,6 +53,10 @@ public class PublicSignatureController {
 
     @GetMapping(produces = MediaType.APPLICATION_JSON_VALUE)
     @Operation(summary = "Resolve a signing token to its envelope view")
+    @ApiResponse(responseCode = "200", description = "The envelope view for this link")
+    @ApiResponse(responseCode = "404", description = "Unknown signing link")
+    @ApiResponse(responseCode = "410", description = "Replaced link (reason LINK_REPLACED) or replaced link of a closed envelope (reason ENVELOPE_CLOSED)",
+            content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE, schema = @Schema(implementation = SigningLinkStatus.class)))
     public Mono<PublicSignatureView> view(@RequestParam String token) {
         requireActive();
         return service.getByToken(token);
@@ -53,6 +64,10 @@ public class PublicSignatureController {
 
     @PostMapping(value = "/viewed", produces = MediaType.APPLICATION_JSON_VALUE)
     @Operation(summary = "Record that the recipient opened the document")
+    @ApiResponse(responseCode = "200", description = "The envelope view for this link")
+    @ApiResponse(responseCode = "404", description = "Unknown signing link")
+    @ApiResponse(responseCode = "410", description = "Replaced link (reason LINK_REPLACED) or replaced link of a closed envelope (reason ENVELOPE_CLOSED); nothing is recorded",
+            content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE, schema = @Schema(implementation = SigningLinkStatus.class)))
     public Mono<PublicSignatureView> markViewed(@RequestParam String token,
                                                 @RequestHeader(value = HttpHeaders.USER_AGENT, required = false) String ua,
                                                 ServerWebExchange exchange) {
@@ -104,6 +119,22 @@ public class PublicSignatureController {
                                              ServerWebExchange exchange) {
         requireActive();
         return service.decline(token, req, clientIp(exchange));
+    }
+
+    @PostMapping(value = "/renew", produces = MediaType.APPLICATION_JSON_VALUE)
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    @Operation(summary = "Send a new signing link from a replaced one",
+            description = "Mails a new link to the recipient's registered address only. Off unless openfilz.signature.link-renewal.enabled.")
+    @ApiResponse(responseCode = "202", description = "A new link was sent to the masked address")
+    @ApiResponse(responseCode = "404", description = "Unknown link, or renewal disabled")
+    @ApiResponse(responseCode = "409", description = "Current link (it already works), or the recipient cannot act yet")
+    @ApiResponse(responseCode = "410", description = "The envelope is closed (reason ENVELOPE_CLOSED)",
+            content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE, schema = @Schema(implementation = SigningLinkStatus.class)))
+    @ApiResponse(responseCode = "429", description = "Cooldown (reason RENEW_COOLDOWN, Retry-After header) or cap reached (reason RENEW_EXHAUSTED)",
+            content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE, schema = @Schema(implementation = SigningLinkStatus.class)))
+    public Mono<SigningLinkRenewal> renew(@RequestParam String token, ServerWebExchange exchange) {
+        requireActive();
+        return service.renewLink(token, clientIp(exchange));
     }
 
     private void requireActive() {
