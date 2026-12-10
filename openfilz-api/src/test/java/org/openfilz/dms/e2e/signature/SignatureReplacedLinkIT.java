@@ -36,6 +36,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.time.Duration;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -48,7 +49,7 @@ import static org.springframework.test.context.TestConstructor.AutowireMode.ALL;
 /**
  * A signing link replaced by a newer one (reminder, resend, copy, renewal) says so instead of
  * "invalid or expired", and (with renewal on) can mail a new link to the registered address.
- * See {@code openfilz-enterprise/docs/plan-esign-liens-remplaces.md}. Everything goes through the
+ * See {@code docs/esign.md} §3.3. Everything goes through the
  * REST API; the raw links come from the captured mails. Two commented DB seams (no API travels in
  * time) and three service calls for what has no REST route in core (reminder scheduler, link
  * copy, purge).
@@ -219,6 +220,40 @@ class SignatureReplacedLinkIT extends AbstractSignatureIT {
         assertThat(status(renewRaw(old), 429).reason()).isEqualTo(SigningLinkStatus.RENEW_EXHAUSTED);
     }
 
+    /**
+     * Without a cooldown the cap is the only limit, so it has to hold under parallel requests: each
+     * renewal saves the whole recipient row it read, and that save must not put back an older count.
+     */
+    @Test
+    void parallel_renewals_without_cooldown_never_exceed_the_cap() throws Exception {
+        props.getLinkRenewal().setCooldown(Duration.ZERO);
+        props.getLinkRenewal().setMaxPerRecipient(2);
+        SignatureEnvelopeDTO env = createEnvelope(contributor, oneSigner(SIGNER));
+        String old = mails().tokenFor(env.id(), SIGNER);
+        resend(env, SIGNER);
+        mails().clear();
+
+        List<Integer> statuses = new ArrayList<>();
+        for (int round = 0; round < 3; round++) {
+            CountDownLatch start = new CountDownLatch(1);
+            List<CompletableFuture<Integer>> burst = new ArrayList<>();
+            for (int i = 0; i < 4; i++) {
+                burst.add(CompletableFuture.supplyAsync(() -> renewStatusAfter(start, old)));
+            }
+            start.countDown();
+            for (CompletableFuture<Integer> f : burst) {
+                statuses.add(f.get());
+            }
+        }
+
+        assertThat(statuses).containsOnly(202, 429);
+        assertThat(statuses.stream().filter(s -> s == 202).count()).isEqualTo(2);
+        assertThat(mails().ofKind("renewal")).hasSize(2);
+        // A sender resend rewrites the row too: the cap stays reached.
+        resend(env, SIGNER);
+        assertThat(status(renewRaw(old), 429).reason()).isEqualTo(SigningLinkStatus.RENEW_EXHAUSTED);
+    }
+
     @Test
     void two_parallel_renewals_send_one_mail() throws Exception {
         props.getLinkRenewal().setCooldown(Duration.ofMinutes(10));
@@ -264,7 +299,7 @@ class SignatureReplacedLinkIT extends AbstractSignatureIT {
         passOtp(invitation, env.id());
         assertThat(view(invitation).otpVerified()).isTrue();
 
-        // Link copy by the sender (core has no REST route for it: EE embedded signing calls the service).
+        // Link copy by the sender (no REST route for it here: the service is called directly).
         String copied = signatureService.rotateToken(env.id(), recipientId, CONTRIBUTOR_EMAIL).block().rawToken();
         SigningLinkStatus body = status(getRaw(invitation), 410);
         assertThat(body.replacedBy()).isEqualTo(SignatureLinkReason.COPY);
@@ -352,7 +387,7 @@ class SignatureReplacedLinkIT extends AbstractSignatureIT {
         renewRaw(first).expectStatus().isEqualTo(409);
     }
 
-    // ── Automatic reminder (Enterprise scheduler; core exposes the entry point) ──
+    // ── Automatic reminder (no scheduler here: the service entry point is called directly) ──
 
     @Test
     void link_replaced_by_a_reminder_says_reminder() {

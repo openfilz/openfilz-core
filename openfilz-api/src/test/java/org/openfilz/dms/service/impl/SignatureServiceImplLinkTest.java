@@ -56,8 +56,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * Link (re-)issuing and what a replaced link may learn. See
- * {@code openfilz-enterprise/docs/plan-esign-liens-remplaces.md} §4.2 and §5.1; the REST
+ * Link (re-)issuing and what a replaced link may learn. See {@code docs/esign.md} §3.3; the REST
  * behaviour is covered by {@code SignatureReplacedLinkIT}.
  */
 @ExtendWith(MockitoExtension.class)

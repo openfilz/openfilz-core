@@ -4,7 +4,7 @@ package org.openfilz.dms.enums;
 public enum SignatureLinkReason {
     /** First link: envelope sent, or a sequential recipient's turn came. */
     INVITATION,
-    /** Scheduled reminder (Enterprise reminder scheduler). */
+    /** Scheduled reminder ({@code SignatureService.sendDueReminders}). */
     REMINDER,
     /** The sender resent the link. */
     RESEND,

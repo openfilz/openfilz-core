@@ -486,7 +486,8 @@ public class SignatureServiceImpl implements SignatureService {
                         return Mono.<SigningLinkRenewal>error(r.getLinkRenewCount() + 1 >= max ? renewExhausted(env)
                                 : renewCooldown(Math.max(1, cooldownMs / 1000)));
                     }
-                    // Keep the reservation: the save below rewrites the whole row.
+                    // Mirror the reservation in memory. The save below does not write these two columns
+                    // (read-only on the entity): a stale row can never lower the count or reopen the cooldown.
                     r.setLinkRenewAt(now);
                     r.setLinkRenewCount(r.getLinkRenewCount() + 1);
                     RecipientWithToken rt = issueToken(r, SignatureLinkReason.RENEWAL);

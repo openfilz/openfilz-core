@@ -9,6 +9,7 @@ import org.openfilz.dms.enums.SignatureLinkReason;
 import org.openfilz.dms.enums.SignatureRecipientRole;
 import org.openfilz.dms.enums.SignatureRecipientStatus;
 import org.springframework.data.annotation.Id;
+import org.springframework.data.annotation.ReadOnlyProperty;
 import org.springframework.data.annotation.Transient;
 import org.springframework.data.domain.Persistable;
 import org.springframework.data.relational.core.mapping.Column;
@@ -82,11 +83,20 @@ public class SignatureRecipient implements Persistable<UUID> {
     @Column("token_issued_by")
     private SignatureLinkReason tokenIssuedBy;
 
-    /** Last signer-requested link renewal: drives the renewal cooldown. Never reset by a new token. */
+    /**
+     * Last signer-requested link renewal: drives the renewal cooldown. Never reset by a new token.
+     * Read-only for {@code save}: this service saves whole rows it read earlier, and such a save must
+     * not put back an older throttle. Only {@code reserveLinkRenewal} writes it.
+     */
+    @ReadOnlyProperty
     @Column("link_renew_at")
     private OffsetDateTime linkRenewAt;
 
-    /** Signer-requested renewals over the recipient's life: lifetime cap. Never reset by a new token. */
+    /**
+     * Signer-requested renewals over the recipient's life: lifetime cap. Never reset by a new token.
+     * Read-only for {@code save}, like {@link #linkRenewAt}: the column default (0) fills it on insert.
+     */
+    @ReadOnlyProperty
     @Column("link_renew_count")
     private int linkRenewCount;
 

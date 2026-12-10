@@ -77,7 +77,8 @@ public interface SignatureRecipientRepository extends ReactiveCrudRepository<Sig
      * Reserves one signer-requested link renewal under its throttle, in one conditional UPDATE
      * (same pattern as {@link #issueOtp}): refused (0 rows) when the lifetime cap is reached or the
      * previous renewal happened after {@code notBefore}. Runs on its own, outside the caller's
-     * transaction: a renewal that fails afterwards stays counted.
+     * transaction: a renewal that fails afterwards stays counted. The only writer of the two
+     * columns: {@code save} leaves them alone (read-only on the entity).
      */
     @Modifying
     @Query("""
