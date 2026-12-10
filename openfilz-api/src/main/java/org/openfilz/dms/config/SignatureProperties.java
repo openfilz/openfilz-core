@@ -44,6 +44,27 @@ public class SignatureProperties {
     private final Seal seal = new Seal();
     private final Mail mail = new Mail();
     private final Quota quota = new Quota();
+    private final LinkRenewal linkRenewal = new LinkRenewal();
+
+    /**
+     * A signer holding a replaced link (a reminder, resend or copy minted a newer one) may ask for
+     * a new link, sent only to the recipient's registered address. Off by default: the replaced
+     * link then only says it was replaced and names the sender. Runtime toggle, read per request.
+     */
+    @Getter
+    @Setter
+    public static class LinkRenewal {
+        /** Offer "send me a new link" on a replaced link. Off: {@code POST /renew} answers 404. */
+        private boolean enabled = false;
+        /** Minimum delay between two renewals of the same recipient ({@code 0} = none). */
+        private Duration cooldown = Duration.ofMinutes(10);
+        /** Renewals one recipient may request in its life; never reset by a new link ({@code 0} = unlimited). */
+        private int maxPerRecipient = 5;
+        /** How long replaced links are remembered once the envelope is closed or past its deadline. */
+        private Duration retention = Duration.ofDays(90);
+        /** When the purge of old replaced links runs (once a day by default). */
+        private String purgeCron = "0 30 3 * * ?";
+    }
 
     /**
      * Fair-use limits. Meant for deployments that expose e-Sign to people who do not pay for it

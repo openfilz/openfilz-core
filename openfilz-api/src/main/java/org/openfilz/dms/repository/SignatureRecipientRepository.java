@@ -52,6 +52,56 @@ public interface SignatureRecipientRepository extends ReactiveCrudRepository<Sig
     Mono<Integer> issueOtp(UUID id, String otpHash, OffsetDateTime expiresAt, OffsetDateTime now,
                            OffsetDateTime notBefore, int maxRequests);
 
+    /**
+     * Keeps the hash of a link that a newer one replaced, so the old link can say so instead of
+     * answering 404. {@code ON CONFLICT DO NOTHING}: two concurrent rotations of the same recipient
+     * retire the same hash, and the second one must not fail its transaction on the primary key.
+     */
+    @Modifying
+    @Query("""
+           INSERT INTO signature_retired_token (token_hash, recipient_id, retired_at, retired_by)
+           VALUES (:tokenHash, :recipientId, :retiredAt, :retiredBy)
+           ON CONFLICT (token_hash) DO NOTHING
+           """)
+    Mono<Integer> retireToken(String tokenHash, UUID recipientId, OffsetDateTime retiredAt, String retiredBy);
+
+    /** The recipient a replaced (retired) link belonged to. Never used to authorise an action. */
+    @Query("""
+           SELECT r.* FROM signature_recipient r
+             JOIN signature_retired_token t ON t.recipient_id = r.id
+            WHERE t.token_hash = :tokenHash
+           """)
+    Mono<SignatureRecipient> findByRetiredTokenHash(String tokenHash);
+
+    /**
+     * Reserves one signer-requested link renewal under its throttle, in one conditional UPDATE
+     * (same pattern as {@link #issueOtp}): refused (0 rows) when the lifetime cap is reached or the
+     * previous renewal happened after {@code notBefore}. Runs on its own, outside the caller's
+     * transaction: a renewal that fails afterwards stays counted.
+     */
+    @Modifying
+    @Query("""
+           UPDATE signature_recipient
+              SET link_renew_at = :now, link_renew_count = link_renew_count + 1
+            WHERE id = :id AND link_renew_count < :max
+              AND (link_renew_at IS NULL OR link_renew_at <= :notBefore)
+           """)
+    Mono<Integer> reserveLinkRenewal(UUID id, int max, OffsetDateTime notBefore, OffsetDateTime now);
+
+    /**
+     * Forgets the replaced links of envelopes closed (or past their deadline) before {@code cutoff}:
+     * one statement, no row loaded. Safe to run from several replicas at once.
+     */
+    @Modifying
+    @Query("""
+           DELETE FROM signature_retired_token t
+            USING signature_recipient r, signature_envelope e
+            WHERE t.recipient_id = r.id AND r.envelope_id = e.id
+              AND ((e.status <> 'SENT' AND e.updated_at < :cutoff)
+                   OR (e.status = 'SENT' AND e.expires_at < :cutoff))
+           """)
+    Mono<Long> purgeRetiredTokens(OffsetDateTime cutoff);
+
     /** Kills every signing link of an envelope — called when it reaches a terminal state. */
     @Modifying
     @Query("UPDATE signature_recipient SET token_revoked = TRUE WHERE envelope_id = :envelopeId")

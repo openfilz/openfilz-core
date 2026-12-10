@@ -5,6 +5,7 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 import org.openfilz.dms.enums.SignatureAuthMethod;
+import org.openfilz.dms.enums.SignatureLinkReason;
 import org.openfilz.dms.enums.SignatureRecipientRole;
 import org.openfilz.dms.enums.SignatureRecipientStatus;
 import org.springframework.data.annotation.Id;
@@ -72,6 +73,22 @@ public class SignatureRecipient implements Persistable<UUID> {
 
     @Column("token_revoked")
     private boolean tokenRevoked;
+
+    /** When the current link was issued (null on rows older than the column). */
+    @Column("token_issued_at")
+    private OffsetDateTime tokenIssuedAt;
+
+    /** Why the current link was issued (null on rows older than the column). */
+    @Column("token_issued_by")
+    private SignatureLinkReason tokenIssuedBy;
+
+    /** Last signer-requested link renewal: drives the renewal cooldown. Never reset by a new token. */
+    @Column("link_renew_at")
+    private OffsetDateTime linkRenewAt;
+
+    /** Signer-requested renewals over the recipient's life: lifetime cap. Never reset by a new token. */
+    @Column("link_renew_count")
+    private int linkRenewCount;
 
     @Column("otp_hash")
     private String otpHash;

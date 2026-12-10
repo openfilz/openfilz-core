@@ -176,6 +176,14 @@ openfilz:
       request-cooldown: ${OPENFILZ_SIGNATURE_OTP_REQUEST_COOLDOWN:60s}   # min delay between two codes on one link; 0 = none
       max-requests: ${OPENFILZ_SIGNATURE_OTP_MAX_REQUESTS:10}            # codes per link (reset on re-issue); 0 = unlimited
       verified-for: ${OPENFILZ_SIGNATURE_OTP_VERIFIED_FOR:24h}           # how long a verified code unlocks the link; 0 = link lifetime
+    # A replaced link (reminder, resend, copy) says so; with renewal on, it can also mail a new
+    # link to the recipient's registered address. Off = "ask the sender" with the sender's address.
+    link-renewal:
+      enabled: ${OPENFILZ_SIGNATURE_LINK_RENEWAL_ENABLED:false}
+      cooldown: ${OPENFILZ_SIGNATURE_LINK_RENEWAL_COOLDOWN:10m}                    # min delay between two renewals; 0 = none
+      max-per-recipient: ${OPENFILZ_SIGNATURE_LINK_RENEWAL_MAX_PER_RECIPIENT:5}    # renewals per recipient, ever; 0 = unlimited
+      retention: ${OPENFILZ_SIGNATURE_LINK_RENEWAL_RETENTION:90d}                  # replaced links kept after the envelope closes
+      purge-cron: ${OPENFILZ_SIGNATURE_LINK_RENEWAL_PURGE_CRON:0 30 3 * * ?}
     seal:
       # self-signed-dev (default, ephemeral cert) | pkcs12 (your own .p12) | openfilz-cloud (sign.openfilz.com, API key)
       provider: ${OPENFILZ_SIGNATURE_SEAL_PROVIDER:self-signed-dev}

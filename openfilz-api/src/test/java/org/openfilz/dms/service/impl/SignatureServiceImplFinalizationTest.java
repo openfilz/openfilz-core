@@ -269,6 +269,8 @@ class SignatureServiceImplFinalizationTest {
         alice.setOrderIndex(0);
         bob.setOrderIndex(1);
         bob.setStatus(SignatureRecipientStatus.PENDING);
+        // Unlocking bob's turn retires the link minted for him at creation (the sender may have copied it).
+        when(recipientRepo.retireToken(any(), any(), any(), any())).thenReturn(Mono.just(1));
 
         service.applySignature(TOKEN, aliceSigns, "1.1.1.1", "ua").block();
 

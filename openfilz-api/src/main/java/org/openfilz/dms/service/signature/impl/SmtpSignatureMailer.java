@@ -57,8 +57,17 @@ public class SmtpSignatureMailer implements SignatureMailer {
 
     @Override
     public void sendReminder(SignatureEnvelope env, SignatureRecipient r, String documentName, String link) {
+        sendReminder(env, r, documentName, link, "reminder.subject");
+    }
+
+    @Override
+    public void sendRenewal(SignatureEnvelope env, SignatureRecipient r, String documentName, String link) {
+        sendReminder(env, r, documentName, link, "renewal.subject");
+    }
+
+    private void sendReminder(SignatureEnvelope env, SignatureRecipient r, String documentName, String link, String subjectKey) {
         Locale loc = locale(env, r);
-        String subject = t(loc, "reminder.subject", env.getTitle());
+        String subject = t(loc, subjectKey, env.getTitle());
         String body = layout(loc, t(loc, "reminder.title"),
                 EmailLayout.lead(t(loc, "reminder.body", initiator(env), esc(env.getTitle()), esc(documentName)))
                         + EmailLayout.button(link, t(loc, "request.button"))

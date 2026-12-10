@@ -112,6 +112,22 @@ public class GlobalExceptionHandler {
         return Mono.just(ResponseEntity.status(ex.getStatus()).body(new ErrorResponse(ex.getStatus().value(), ex.getMessage())));
     }
 
+    /**
+     * A signing link that cannot act (replaced, closed, renewal refused): its own JSON body, and
+     * {@code Retry-After} when the page may try again later.
+     */
+    @ExceptionHandler(SigningLinkException.class)
+    public Mono<ResponseEntity<org.openfilz.dms.dto.signature.SigningLinkStatus>> handleSigningLink(SigningLinkException ex) {
+        log.debug("Signing link refused ({}): {}", ex.getStatus(), ex.getMessage());
+        ResponseEntity.BodyBuilder builder = ResponseEntity.status(ex.getStatus())
+                .contentType(org.springframework.http.MediaType.APPLICATION_JSON);
+        Long retry = ex.getBody().retryAfterSeconds();
+        if (ex.getStatus() == HttpStatus.TOO_MANY_REQUESTS && retry != null && retry > 0) {
+            builder.header(org.springframework.http.HttpHeaders.RETRY_AFTER, Long.toString(retry));
+        }
+        return Mono.just(builder.body(ex.getBody()));
+    }
+
     @ExceptionHandler(WorkflowValidationException.class)
     public Mono<ResponseEntity<WorkflowValidationException.Body>> handleWorkflowValidation(WorkflowValidationException ex) {
         log.debug("Workflow definition rejected: {}", ex.getMessage());
