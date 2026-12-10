@@ -114,7 +114,7 @@ keycloak:
     prune: true
     podSecurityContext: {}
     images:
-      mc: ghcr.io/openfilz/minio:RELEASE.2026-12-07T00-10-36Z
+      mc: ghcr.io/openfilz/minio:RELEASE.2026-12-10T19-06-49Z
     s3:
       endpoint: https://s3.fr-par.scw.cloud
       bucket: ""

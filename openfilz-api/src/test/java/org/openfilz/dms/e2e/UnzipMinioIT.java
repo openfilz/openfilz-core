@@ -19,7 +19,7 @@ import org.testcontainers.utility.DockerImageName;
 public class UnzipMinioIT extends UnzipIT {
 
     @Container
-    static MinIOContainer minio = new MinIOContainer(DockerImageName.parse("ghcr.io/openfilz/minio:RELEASE.2026-12-07T00-10-36Z").asCompatibleSubstituteFor("minio/minio"));
+    static MinIOContainer minio = new MinIOContainer(DockerImageName.parse("ghcr.io/openfilz/minio:RELEASE.2026-12-10T19-06-49Z").asCompatibleSubstituteFor("minio/minio"));
 
     public UnzipMinioIT(WebTestClient webTestClient, JacksonJsonEncoder customJacksonJsonEncoder) {
         super(webTestClient, customJacksonJsonEncoder);
