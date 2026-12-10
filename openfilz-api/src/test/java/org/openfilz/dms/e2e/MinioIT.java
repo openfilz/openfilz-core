@@ -48,7 +48,7 @@ import static org.awaitility.Awaitility.await;
 public class MinioIT extends LocalStorageIT {
 
     @Container
-    static MinIOContainer minio = new MinIOContainer(DockerImageName.parse("ghcr.io/openfilz/minio:RELEASE.2026-12-07T00-10-36Z").asCompatibleSubstituteFor("minio/minio"));
+    static MinIOContainer minio = new MinIOContainer(DockerImageName.parse("ghcr.io/openfilz/minio:RELEASE.2026-12-10T19-06-49Z").asCompatibleSubstituteFor("minio/minio"));
 
     @Autowired
     private OnlyOfficeJwtService<?> onlyOfficeJwtService;
