@@ -14,14 +14,18 @@ import org.openfilz.dms.service.insight.PrototypeCategoryClassifier;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.prompt.ChatOptions;
+import org.springframework.ai.decision.DecisionModel;
 import org.springframework.ai.embedding.EmbeddingModel;
 import org.springframework.ai.google.genai.GoogleGenAiChatModel;
 import org.springframework.ai.google.genai.GoogleGenAiChatOptions;
 import org.springframework.ai.ollama.OllamaChatModel;
+import org.springframework.ai.ollama.OllamaDecisionModel;
 import org.springframework.ai.ollama.OllamaEmbeddingModel;
 import org.springframework.ai.ollama.api.OllamaApi;
 import org.springframework.ai.ollama.api.OllamaChatOptions;
 import org.springframework.ai.ollama.api.OllamaEmbeddingOptions;
+import org.springframework.ai.ollama.decision.OllamaDecisionOptions;
+import org.springframework.ai.systemone.api.SystemOneClient;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.web.client.RestClient;
 
@@ -60,6 +64,9 @@ import java.util.stream.Stream;
  *   <li>{@code bench.prefixes} — task prefixes to try, {@code |}-separated, default none and {@code classification: };</li>
  *   <li>{@code bench.temperatures} — softmax temperatures to score, default {@code 0.02,0.05,0.1};</li>
  *   <li>{@code bench.chat} — Ollama chat models to compare, comma-separated (none by default);</li>
+ *   <li>{@code bench.decision} — Ollama decision models to compare, comma-separated (none by default), e.g.
+ *       {@code d1-omni:600m}: a Spring AI {@code DecisionModel} answering one choice question over the closed
+ *       list ({@link DecisionCategoryClassifier}); pull the model first, the benchmark never pulls;</li>
  *   <li>{@code bench.google} — a Google model to compare; the key is read from {@code GOOGLE_API_KEY} and never printed;</li>
  *   <li>{@code bench.categories} — the closed list, default the deployment's;</li>
  *   <li>{@code bench.max-chars} — text head per document, {@code 2000} for the prototypes, {@code 6000} for the models;</li>
@@ -211,6 +218,15 @@ class CategoryClassifierBenchmark {
                     .options(OllamaChatOptions.builder().model(chat.trim()).temperature(0.0).build()).build();
             summarise("ollama " + chat.trim(), runModel(model, corpus, categories, modelChars), false);
         }
+        // ── decision models: one choice question, a probability per category, no generated text ──
+        for (String decision : prop("bench.decision", "").split(",")) {
+            if (decision.isBlank()) continue;
+            List<Outcome> outcomes = runDecision(http, decision.trim(), corpus, categories, modelChars);
+            long refused = outcomes.stream().filter(o -> DecisionCategoryClassifier.REFUSED.equals(o.predicted())).count();
+            long errors = outcomes.stream().filter(o -> "error".equals(o.predicted())).count();
+            summarise("decision " + decision.trim() + " (" + refused + " refusal(s), " + errors + " error(s), counted as misses)",
+                    outcomes, true);
+        }
         String google = prop("bench.google", "");
         if (!google.isBlank()) {
             String key = System.getenv("GOOGLE_API_KEY");
@@ -250,6 +266,48 @@ class CategoryClassifierBenchmark {
                 System.out.println("  ! " + sample.fileName() + ": " + e.getClass().getSimpleName() + " " + firstLine(e.getMessage()));
             }
             outcomes.add(new Outcome(sample, predicted, 1, 0, System.nanoTime() - t0));
+            System.out.print(".");
+        }
+        System.out.println();
+        return outcomes;
+    }
+
+    private List<Outcome> runDecision(JdkClientHttpRequestFactory http, String modelName, List<Sample> corpus,
+                                      List<String> categories, int maxChars) {
+        String url = prop("bench.ollama.url", "http://localhost:11434");
+        // The client's own default base URL is the hosted service (https://api.typesafe.ai): always set
+        // it to the local Ollama, or the corpus would leave the machine. The key is the placeholder the
+        // auto-configuration passes too; Ollama ignores it.
+        SystemOneClient client = SystemOneClient.builder()
+                .baseUrl(url)
+                .apiKey("ollama")
+                .defaultModel(modelName)
+                .restClientBuilder(RestClient.builder().requestFactory(http))
+                .build();
+        OllamaApi ollama = OllamaApi.builder().baseUrl(url).restClientBuilder(RestClient.builder().requestFactory(http)).build();
+        DecisionModel model = OllamaDecisionModel.builder()
+                .ollamaApi(ollama)
+                .systemOneClient(client)
+                .decisionOptions(OllamaDecisionOptions.builder().model(modelName).build())
+                .build();
+        DecisionCategoryClassifier classifier = new DecisionCategoryClassifier(model, modelName,
+                PropertiesCategoryTaxonomy.build(categories, null), maxChars);
+        classifier.classify("warm-up.txt", "warm up the model"); // model load, outside the timing
+        List<Outcome> outcomes = new ArrayList<>();
+        for (Sample sample : corpus) {
+            long t0 = System.nanoTime();
+            String predicted;
+            double confidence = 0, best = 0;
+            try {
+                CategoryPrediction prediction = classifier.classify(sample.fileName(), sample.text());
+                predicted = prediction.category();
+                confidence = prediction.confidence();
+                best = prediction.alternatives().isEmpty() ? 0 : prediction.alternatives().getFirst().score();
+            } catch (Exception e) {
+                predicted = "error";
+                System.out.println("  ! " + sample.fileName() + ": " + e.getClass().getSimpleName() + " " + firstLine(e.getMessage()));
+            }
+            outcomes.add(new Outcome(sample, predicted, confidence, best, System.nanoTime() - t0));
             System.out.print(".");
         }
         System.out.println();
