@@ -707,7 +707,9 @@ different providers (e.g. Ollama for embeddings + OpenAI for chat).
 > selectors from `openfilz.ai.active` plus these booleans. When several chat providers are enabled
 > at once, priority is **Ollama > Anthropic > Google > OpenAI**; embeddings are restricted to
 > Ollama/OpenAI (Anthropic has no embeddings API, and the pgvector schema is pinned to 768-dim
-> output). Set `spring.ai.model.*` yourself to bypass the mapping.
+> output). Set `spring.ai.model.*` yourself to bypass the mapping (JVM image; the native image fixes the
+> selectors at build time). The unused kinds, including Spring AI 2.1's `spring.ai.model.decision`, are forced
+> to `none`, and `spring.ai.openai.chat.api=responses` is not supported (a startup warning says so).
 
 **Ollama (local, free, recommended for development):**
 

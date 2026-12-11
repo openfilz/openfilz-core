@@ -3,8 +3,11 @@ package org.openfilz.dms.service.ai;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.openfilz.dms.config.AiProperties;
 import org.openfilz.dms.enums.AiProvider;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.mock.env.MockEnvironment;
 
 import java.util.LinkedHashMap;
@@ -22,6 +25,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * fine until the day the primary runs out of quota — exactly when the fallback was supposed to
  * save the request. These tests pin that it is caught at boot instead.
  */
+@ExtendWith(OutputCaptureExtension.class)
 class AiFallbackValidatorTest {
 
     private AiProperties properties;
@@ -50,6 +54,25 @@ class AiFallbackValidatorTest {
 
     private void validate() {
         validator.run(null);
+    }
+
+    @Test
+    @DisplayName("spring.ai.openai.chat.api=responses starts, with a warning saying it is not supported")
+    void warnsOnTheResponsesApi(CapturedOutput output) {
+        environment.setProperty("spring.ai.openai.chat.api", "responses");
+
+        assertThatCode(validator::checkOpenAiChatApi).doesNotThrowAnyException();
+        assertThat(output).contains("[AI] spring.ai.openai.chat.api=responses is NOT supported by OpenFilz");
+    }
+
+    @Test
+    @DisplayName("without the Responses setting (or with chat-completions) nothing is logged")
+    void silentOnChatCompletions(CapturedOutput output) {
+        validator.checkOpenAiChatApi();
+        environment.setProperty("spring.ai.openai.chat.api", "chat-completions");
+        validator.checkOpenAiChatApi();
+
+        assertThat(output).doesNotContain("spring.ai.openai.chat.api");
     }
 
     @Test
