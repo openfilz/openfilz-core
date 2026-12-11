@@ -6,6 +6,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.openfilz.dms.converter.CustomJacksonPartArgumentResolver;
 import org.springframework.boot.webflux.autoconfigure.ReactiveMultipartProperties;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.codec.ServerCodecConfigurer;
 import org.springframework.http.codec.json.JacksonJsonDecoder;
@@ -38,6 +39,12 @@ public class WebFluxConfig implements WebFluxConfigurer {
         MultipartReaderLimits.apply(configurer, multipartProperties);
 
         log.info("WebFlux codecs configured with custom ObjectMapper");
+    }
+
+    /** Re-cuts multipart request bodies for the Framework 7.1.0 multipart reader, see {@link MultipartBoundaryChunking}. */
+    @Bean
+    public static MultipartBoundaryChunking multipartBoundaryChunking() {
+        return new MultipartBoundaryChunking();
     }
 
     @Override
