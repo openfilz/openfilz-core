@@ -54,7 +54,7 @@ class MultipartBoundaryChunkingTest {
     void everyCutReadsTwoPartsOnceRechunked() {
         for (int cut = 1; cut < BODY.length; cut++) {
             Flux<DataBuffer> body = MultipartBoundaryChunking.rechunk(
-                    Flux.just(slice(0, cut), slice(cut, BODY.length)), FACTORY);
+                    Flux.just(slice(0, cut), slice(cut, BODY.length)), BOUNDARY.length());
             assertThat(readParts(body)).as("cut at %d", cut).containsExactly("file", "parentFolderId");
         }
     }
@@ -64,7 +64,7 @@ class MultipartBoundaryChunkingTest {
         for (int first = 1; first < BODY.length - 1; first++) {
             for (int second = first + 1; second < BODY.length; second++) {
                 Flux<DataBuffer> body = MultipartBoundaryChunking.rechunk(
-                        Flux.just(slice(0, first), slice(first, second), slice(second, BODY.length)), FACTORY);
+                        Flux.just(slice(0, first), slice(first, second), slice(second, BODY.length)), BOUNDARY.length());
                 assertThat(readContents(body)).as("cuts at %d and %d", first, second)
                         .containsEntry("file", "Invoice F-2026-110 from Hooli, amount due.")
                         .containsEntry("parentFolderId", "4f1c2d3e-0000-0000-0000-000000000000");
@@ -76,7 +76,7 @@ class MultipartBoundaryChunkingTest {
     void partEventsSurviveEveryCutOnceRechunked() {
         for (int cut = 1; cut < BODY.length; cut++) {
             Flux<DataBuffer> body = MultipartBoundaryChunking.rechunk(
-                    Flux.just(slice(0, cut), slice(cut, BODY.length)), FACTORY);
+                    Flux.just(slice(0, cut), slice(cut, BODY.length)), BOUNDARY.length());
             List<PartEvent> events = new PartEventHttpMessageReader()
                     .read(ResolvableType.forClass(PartEvent.class), request(body), Map.of())
                     .collectList().block();
@@ -91,7 +91,7 @@ class MultipartBoundaryChunkingTest {
         for (int i = 0; i < BODY.length; i++) {
             bytes.add(slice(i, i + 1));
         }
-        List<DataBuffer> out = MultipartBoundaryChunking.rechunk(Flux.fromIterable(bytes), FACTORY).collectList().block();
+        List<DataBuffer> out = MultipartBoundaryChunking.rechunk(Flux.fromIterable(bytes), BOUNDARY.length()).collectList().block();
 
         assertThat(out).hasSizeGreaterThan(1);
         // The first buffer of a body starts with "--" and stays as it is; no later one may start a boundary line's end
@@ -125,6 +125,92 @@ class MultipartBoundaryChunkingTest {
         };
         new MultipartBoundaryChunking().apply(same)
                 .handle(json, new org.springframework.mock.http.server.reactive.MockServerHttpResponse()).block();
+    }
+
+    /** A file full of the two bytes that get moved: runs longer than the cap, cut everywhere. */
+    private static final String RUNS = "-".repeat(40) + "\n".repeat(30) + "--" + BOUNDARY.substring(0, 5) + "\n-\n--"
+            + "-\n".repeat(20) + "\r\n--" + BOUNDARY + "-\r\n-" + "-".repeat(25);
+
+    private static final byte[] RUNS_BODY = ("--" + BOUNDARY + "\r\n"
+            + "Content-Disposition: form-data; name=\"file\"; filename=\"runs.bin\"\r\n\r\n"
+            + RUNS + "\r\n"
+            + "--" + BOUNDARY + "--\r\n").getBytes(StandardCharsets.UTF_8);
+
+    @Test
+    void runsOfDashesAndNewlinesLongerThanTheCapSurviveEveryTwoCuts() {
+        for (int first = 1; first < RUNS_BODY.length - 1; first++) {
+            for (int second = first + 1; second < RUNS_BODY.length; second++) {
+                Flux<DataBuffer> body = MultipartBoundaryChunking.rechunk(Flux.just(wrap(RUNS_BODY, 0, first),
+                        wrap(RUNS_BODY, first, second), wrap(RUNS_BODY, second, RUNS_BODY.length)), BOUNDARY.length());
+                assertThat(readContents(body)).as("cuts at %d and %d", first, second).containsEntry("file", RUNS);
+            }
+        }
+    }
+
+    @Test
+    void runsOfDashesSurviveOneByteBuffers() {
+        List<DataBuffer> bytes = new ArrayList<>();
+        for (int i = 0; i < RUNS_BODY.length; i++) {
+            bytes.add(wrap(RUNS_BODY, i, i + 1));
+        }
+        Flux<DataBuffer> body = MultipartBoundaryChunking.rechunk(Flux.fromIterable(bytes), BOUNDARY.length());
+        assertThat(readContents(body)).containsEntry("file", RUNS);
+    }
+
+    @Test
+    void aBodyOfDashesIsNeverGatheredInMemory() {
+        byte[] dashes = "-".repeat(1000).getBytes(StandardCharsets.UTF_8);
+        Flux<DataBuffer> endless = Flux.range(0, 500).map(i -> FACTORY.wrap(dashes.clone()));
+
+        List<Integer> sizes = MultipartBoundaryChunking.rechunk(endless, BOUNDARY.length())
+                .map(buffer -> {
+                    int size = buffer.readableByteCount();
+                    DataBufferUtils.release(buffer);
+                    return size;
+                })
+                .collectList().block();
+
+        assertThat(sizes).hasSize(500).allSatisfy(size -> assertThat(size).isLessThanOrEqualTo(1000 + BOUNDARY.length() + 6));
+        assertThat(sizes.stream().mapToInt(Integer::intValue).sum()).isEqualTo(500_000);
+    }
+
+    @Test
+    void whatArrivesAfterACancellationIsReleased() {
+        java.util.concurrent.atomic.AtomicReference<org.reactivestreams.Subscriber<? super DataBuffer>> source =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        Flux<DataBuffer> upstream = Flux.from(subscriber -> {
+            source.set(subscriber);
+            subscriber.onSubscribe(reactor.core.publisher.Operators.emptySubscription());
+        });
+        io.netty.buffer.ByteBuf held = io.netty.buffer.Unpooled.buffer().writeBytes(new byte[]{'a'});
+        io.netty.buffer.ByteBuf late = io.netty.buffer.Unpooled.buffer().writeBytes(new byte[]{'b'});
+        org.springframework.core.io.buffer.NettyDataBufferFactory netty =
+                new org.springframework.core.io.buffer.NettyDataBufferFactory(io.netty.buffer.UnpooledByteBufAllocator.DEFAULT);
+
+        reactor.core.Disposable subscription = MultipartBoundaryChunking.rechunk(upstream, BOUNDARY.length()).subscribe();
+        source.get().onNext(netty.wrap(held));
+        subscription.dispose();
+        source.get().onNext(netty.wrap(late));
+
+        assertThat(held.refCnt()).isZero();
+        assertThat(late.refCnt()).isZero();
+    }
+
+    @Test
+    void aBoundaryOfHyphensOnlyIsRefused() {
+        org.springframework.http.server.reactive.HttpHandler never = (req, res) -> {
+            throw new AssertionError("must not reach the application");
+        };
+        for (String boundary : List.of("----", "\"--\"")) {
+            var response = new org.springframework.mock.http.server.reactive.MockServerHttpResponse();
+            new MultipartBoundaryChunking().apply(never).handle(MockServerHttpRequest.post("/upload")
+                    .header("Content-Type", "multipart/form-data; boundary=" + boundary).body("x"), response).block();
+            assertThat(response.getStatusCode()).isEqualTo(org.springframework.http.HttpStatus.BAD_REQUEST);
+        }
+    }
+
+    private static DataBuffer wrap(byte[] source, int from, int to) {
+        return FACTORY.wrap(java.util.Arrays.copyOfRange(source, from, to));
     }
 
     private static int indexAfter(String needle) {
