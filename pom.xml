@@ -102,6 +102,18 @@
 
     <dependencyManagement>
         <dependencies>
+            <!-- MinIO 8.6.0 declares bcprov 1.81 (CVE-2025-14813, CVE-2026-8763). At runtime 1.86 already wins
+                 through tika's bcjmail; pinned so the declared version is the one shipped, and the dependency scan agrees. -->
+            <dependency>
+                <groupId>org.bouncycastle</groupId>
+                <artifactId>bcprov-jdk18on</artifactId>
+                <version>1.86</version>
+            </dependency>
+            <dependency>
+                <groupId>org.bouncycastle</groupId>
+                <artifactId>bcutil-jdk18on</artifactId>
+                <version>1.86</version>
+            </dependency>
             <!-- Declared before the BOM imports so it wins: the AI SDKs (openai-java, anthropic-java)
                  bring their own swagger-annotations release, and a copy that does not match the
                  swagger-core springdoc runs on makes springdoc emit a bogus "default": "" on every
