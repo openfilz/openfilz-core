@@ -660,8 +660,8 @@ Ollama 0.40.21 on a CPU:
 | real library, 53 readable files of 6 kinds | 56.6 % | 94.3 % | 43.4 % with a 6 000-character head, 62.3 % with 2 000 | 3.1 s, 1.65 s |
 
 The model holds 2.9 GB in Ollama at its default 16k context. It is a little better than the
-descriptions on clean text, worse or barely better on real documents, five to ten times slower
-than an embedding and far below what the library teaches itself. It does not reach the bar set
+descriptions on clean text, worse or barely better on real documents, 6 to 20 times slower
+than an embedding (36 ms and 265 ms per document on the two corpora) and far below what the library teaches itself. It does not reach the bar set
 for a product mode (at least 15 points above the prototype on the real library, under 1 s per
 document, under 2 GB), so OpenFilz has no `decision` classifier mode. Its licence (LFM Open License
 v1.0) would also limit it: free commercial use stops at 10 M$ of revenue, affiliates included, and

@@ -222,6 +222,7 @@ class CategoryClassifierBenchmark {
         for (String decision : prop("bench.decision", "").split(",")) {
             if (decision.isBlank()) continue;
             List<Outcome> outcomes = runDecision(http, decision.trim(), corpus, categories, modelChars);
+            if (outcomes == null) continue; // the model did not answer the warm-up: no row, the other rows still print
             long refused = outcomes.stream().filter(o -> DecisionCategoryClassifier.REFUSED.equals(o.predicted())).count();
             long errors = outcomes.stream().filter(o -> "error".equals(o.predicted())).count();
             summarise("decision " + decision.trim() + " (" + refused + " refusal(s), " + errors + " error(s), counted as misses)",
@@ -292,7 +293,14 @@ class CategoryClassifierBenchmark {
                 .build();
         DecisionCategoryClassifier classifier = new DecisionCategoryClassifier(model, modelName,
                 PropertiesCategoryTaxonomy.build(categories, null), maxChars);
-        classifier.classify("warm-up.txt", "warm up the model"); // model load, outside the timing
+        try {
+            classifier.classify("warm-up.txt", "warm up the model"); // model load, outside the timing
+        } catch (Exception e) {
+            // Not pulled, or an Ollama too old for /v1/systemone: say so once instead of one error per document.
+            line("## decision " + modelName + ": skipped, the model did not answer at " + url + " ("
+                    + e.getClass().getSimpleName() + " " + firstLine(e.getMessage()) + ")");
+            return null;
+        }
         List<Outcome> outcomes = new ArrayList<>();
         for (Sample sample : corpus) {
             long t0 = System.nanoTime();
