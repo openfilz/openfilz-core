@@ -801,6 +801,24 @@ class AiModelProviderEnvironmentPostProcessorTest {
         assertEquals("none", environment.getProperty("spring.ai.model.moderation"));
         assertEquals("none", environment.getProperty("spring.ai.model.audio.speech"));
         assertEquals("none", environment.getProperty("spring.ai.model.audio.transcription"));
+        assertEquals("none", environment.getProperty("spring.ai.model.decision"));
+    }
+
+    /** Spring AI 2.1's decision auto-configurations match a missing selector: off must mean none too. */
+    @Test
+    void decisionSelector_isNoneWithAiOff() {
+        MockEnvironment environment = process("openfilz.ai.active", "false");
+
+        assertEquals("none", environment.getProperty("spring.ai.model.decision"));
+    }
+
+    @Test
+    void decisionSelector_explicitValueWins() {
+        MockEnvironment environment = process(
+                "openfilz.ai.active", "true",
+                "spring.ai.model.decision", "ollama");
+
+        assertEquals("ollama", environment.getProperty("spring.ai.model.decision"));
     }
 
     /**

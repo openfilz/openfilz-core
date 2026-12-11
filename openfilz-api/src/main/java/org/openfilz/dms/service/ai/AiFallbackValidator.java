@@ -38,6 +38,7 @@ public class AiFallbackValidator implements ApplicationRunner {
     @Override
     public void run(ApplicationArguments args) {
         checkModel();
+        checkOpenAiChatApi();
         AiProperties.Fallback fallback = aiProperties.getFallback();
         if (!aiProperties.isActive() || !fallback.isEnabled()) {
             return;
@@ -139,6 +140,23 @@ public class AiFallbackValidator implements ApplicationRunner {
             log.warn("[AI] OPENFILZ_AI_MODEL names {}, which serves document insights and smart filing only "
                     + "(never the chat), but neither is active — set OPENFILZ_AI_INSIGHTS_ACTIVE / "
                     + "OPENFILZ_AI_AUTO_FILE_ACTIVE", AiFallbackChain.OPENFILZ_CLOUD);
+        }
+    }
+
+    /**
+     * Spring AI 2.1 can switch its own OpenAI chat bean to the Responses API
+     * ({@code spring.ai.openai.chat.api=responses}). OpenFilz does not support it: the models it
+     * builds itself (personal keys, the fallback chain, the insights model) stay on Chat
+     * Completions whatever the property says, {@link UserChatClientResolver} would not recognise
+     * the resulting {@code OpenAiResponsesChatModel} as an OpenAI model, and a native image fixes
+     * the choice at build time. Reported, never fatal, so a deployment that set it still starts.
+     */
+    void checkOpenAiChatApi() {
+        String api = environment.getProperty("spring.ai.openai.chat.api");
+        if (api != null && "responses".equalsIgnoreCase(api.trim())) {
+            log.warn("[AI] spring.ai.openai.chat.api=responses is NOT supported by OpenFilz: personal API keys, the "
+                    + "fallback chain and the insights model keep using Chat Completions, so the deployment would run "
+                    + "two OpenAI APIs side by side, and a native image ignores the setting. Remove it.");
         }
     }
 

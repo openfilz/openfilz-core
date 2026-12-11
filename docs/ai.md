@@ -119,6 +119,13 @@ The per-provider switches are `openfilz.ai.<provider>.<kind>.enabled`
 explicitly set `spring.ai.model.*` always wins. Anthropic/Gemini have no embedding switch:
 Anthropic has no embeddings API, and the `vector_store` schema is pinned to `vector(768)`.
 
+The model kinds OpenFilz never uses are forced to `none` whatever `openfilz.ai.active` says: `image`,
+`moderation`, `audio.speech`, `audio.transcription`, and since Spring AI 2.1 `decision` (its Ollama and OpenAI
+auto-configurations match a missing selector and would build two unused `DecisionModel`s). An explicit value
+wins on a JVM image; a native image freezes the selectors at `process-aot`. `spring.ai.openai.chat.api=responses`
+(Spring AI 2.1's OpenAI Responses API) is **not supported**: the models OpenFilz builds itself (personal keys,
+the fallback chain, the insights model) stay on Chat Completions, so `AiFallbackValidator` warns at startup.
+
 **Embedding providers.** Three ways to get a 768-dim vector, one seam — `EmbeddingModels`, which
 every consumer (the vector store, `EmbeddingRegistryGuard`, the category classifiers) goes through:
 
