@@ -4,21 +4,21 @@
 **[maven-release-plugin] prepare for next development iteration**
 
 
-[0c5ecd02793e9e2](https://github.com/openfilz/openfilz-core/commit/0c5ecd02793e9e2) maven-release-bot[bot] *2026-12-11 11:02:54*
+[b7c62f27dd68a64](https://github.com/openfilz/openfilz-core/commit/b7c62f27dd68a64) maven-release-bot[bot] *2026-12-11 20:21:28*
 
 
-## v1.4.29
+## v1.4.30
 ### No issue
 
-**[maven-release-plugin] prepare release v1.4.29**
+**[maven-release-plugin] prepare release v1.4.30**
 
 
-[1ba5585bc4b0e1c](https://github.com/openfilz/openfilz-core/commit/1ba5585bc4b0e1c) maven-release-bot[bot] *2026-12-11 11:02:50*
+[48337e42effc021](https://github.com/openfilz/openfilz-core/commit/48337e42effc021) maven-release-bot[bot] *2026-12-11 20:21:24*
 
-**Merge pull request #448 from openfilz/develop**
+**Merge pull request #451 from openfilz/develop**
 
- * Update dependencies and fix multipart parser issues
+ * Enhance Spring AI 2.1 features and improve acceptance tests
 
-[9ad499c704c958e](https://github.com/openfilz/openfilz-core/commit/9ad499c704c958e) giovaroma44 *2026-12-11 10:58:52*
+[834013596ebde6b](https://github.com/openfilz/openfilz-core/commit/834013596ebde6b) Yann Demel *2026-12-11 20:16:38*
 
 
