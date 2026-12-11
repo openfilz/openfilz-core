@@ -4,21 +4,21 @@
 **[maven-release-plugin] prepare for next development iteration**
 
 
-[ce661e8e09e7361](https://github.com/openfilz/openfilz-core/commit/ce661e8e09e7361) maven-release-bot[bot] *2026-12-10 21:02:01*
+[0c5ecd02793e9e2](https://github.com/openfilz/openfilz-core/commit/0c5ecd02793e9e2) maven-release-bot[bot] *2026-12-11 11:02:54*
 
 
-## v1.4.28
+## v1.4.29
 ### No issue
 
-**[maven-release-plugin] prepare release v1.4.28**
+**[maven-release-plugin] prepare release v1.4.29**
 
 
-[74079581d6683f1](https://github.com/openfilz/openfilz-core/commit/74079581d6683f1) maven-release-bot[bot] *2026-12-10 21:01:56*
+[1ba5585bc4b0e1c](https://github.com/openfilz/openfilz-core/commit/1ba5585bc4b0e1c) maven-release-bot[bot] *2026-12-11 11:02:50*
 
-**Merge pull request #445 from openfilz/develop**
+**Merge pull request #448 from openfilz/develop**
 
- * Implement e-Sign link replacement and renewal features
+ * Update dependencies and fix multipart parser issues
 
-[8eed7c23dfe6fe5](https://github.com/openfilz/openfilz-core/commit/8eed7c23dfe6fe5) Yann Demel *2026-12-10 20:57:38*
+[9ad499c704c958e](https://github.com/openfilz/openfilz-core/commit/9ad499c704c958e) giovaroma44 *2026-12-11 10:58:52*
 
 
