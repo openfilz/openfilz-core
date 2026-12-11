@@ -3,6 +3,8 @@ package org.openfilz.dms.exception;
 import io.modelcontextprotocol.spec.McpError;
 import io.modelcontextprotocol.spec.McpSchema;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.core.codec.DecodingException;
+import org.springframework.core.io.buffer.DataBufferLimitException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.AccessDeniedException;
@@ -222,6 +224,54 @@ public class GlobalExceptionHandler {
         body.put("id", null);
         body.put("error", jsonRpcError);
         return Mono.just(ResponseEntity.status(HttpStatus.BAD_REQUEST).body(body));
+    }
+
+    /**
+     * A multipart request the part reader refused. Over its limits
+     * ({@code spring.webflux.multipart.max-disk-usage-per-part}, {@code max-parts}) it fails with
+     * {@link DataBufferLimitException} for a part too large and with {@link DecodingException} "Too many parts"
+     * for a request with too many parts: 413. Any other error of that reader is a malformed multipart body: 400.
+     * Both are the client's request, not a server fault.
+     * <p>
+     * Only an error raised by the multipart reader itself is answered this way. The same two exception types
+     * also come out of a {@code WebClient} call made while serving a request (an upstream answer that is too
+     * large or cannot be decoded): that one is a server fault, and its message may quote the upstream answer,
+     * so it goes to the generic handler (500, fixed message, stack trace in the log). A decoding error of a
+     * JSON request body never reaches here: it arrives wrapped in a {@code ServerWebInputException}.
+     */
+    @ExceptionHandler(DataBufferLimitException.class)
+    public Mono<ResponseEntity<ErrorResponse>> handleDataBufferLimit(DataBufferLimitException ex) {
+        if (!raisedByMultipartReader(ex)) {
+            return handleGenericException(ex);
+        }
+        log.warn("Multipart request over the size limit: {}", ex.getMessage());
+        return Mono.just(ResponseEntity.status(HttpStatus.CONTENT_TOO_LARGE)
+                .body(new ErrorResponse(HttpStatus.CONTENT_TOO_LARGE.value(), ex.getMessage(), OpenFilzException.FILE_SIZE_EXCEEDED)));
+    }
+
+    /** See {@link #handleDataBufferLimit}: the other errors of the multipart reader. */
+    @ExceptionHandler(DecodingException.class)
+    public Mono<ResponseEntity<ErrorResponse>> handleDecoding(DecodingException ex) {
+        if (!raisedByMultipartReader(ex)) {
+            return handleGenericException(ex);
+        }
+        HttpStatus status = ex.getMessage() != null && ex.getMessage().startsWith("Too many parts")
+                ? HttpStatus.CONTENT_TOO_LARGE : HttpStatus.BAD_REQUEST;
+        log.warn("Multipart request refused ({}): {}", status.value(), ex.getMessage());
+        return Mono.just(ResponseEntity.status(status).body(new ErrorResponse(status.value(), ex.getMessage())));
+    }
+
+    private static final String MULTIPART_READER_PACKAGE = "org.springframework.http.codec.multipart.";
+
+    /** Whether the multipart reader created this exception: its own classes are at the top of the stack trace. */
+    private static boolean raisedByMultipartReader(Throwable ex) {
+        StackTraceElement[] trace = ex.getStackTrace();
+        for (int i = 0; i < Math.min(trace.length, 4); i++) {
+            if (trace[i].getClassName().startsWith(MULTIPART_READER_PACKAGE)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @ExceptionHandler(Throwable.class)

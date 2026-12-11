@@ -203,6 +203,11 @@ spec:
               value: {{ .Values.tus.uploadExpiration | int64 | quote }}
             - name: TUS_CLEANUP_INTERVAL
               value: {{ .Values.tus.cleanupInterval | int64 | quote }}
+            # --- Multipart uploads ("-1" = no limit) ---
+            - name: OPENFILZ_MULTIPART_MAX_PART_SIZE
+              value: {{ .Values.multipart.maxPartSize | default "-1" | quote }}
+            - name: OPENFILZ_MULTIPART_MAX_PARTS
+              value: {{ .Values.multipart.maxParts | default "-1" | quote }}
             # --- MCP server (external AI agents over POST /mcp) ---
             - name: OPENFILZ_MCP_ACTIVE
               value: {{ .Values.mcp.active | quote }}

@@ -46,7 +46,11 @@ def main() -> int:
 
     targets = dict(TARGETS)
     if args.ee:
-        targets['ee compose'] = [pathlib.Path(args.ee)]
+        ee = pathlib.Path(args.ee)
+        # The enterprise compose hands most of the API's variables over through env_file
+        # (openfilz-api-ee.env): those files belong to the target too.
+        env_files = sorted(set(re.findall(r'^\s*-\s*([\w./-]+\.env)\s*$', ee.read_text(encoding='utf-8'), re.M)))
+        targets['ee compose'] = [ee] + [ee.parent / f for f in env_files if (ee.parent / f).is_file()]
     texts = {name: '\n'.join(p.read_text(encoding='utf-8') for p in paths) for name, paths in targets.items()}
 
     missing = 0
