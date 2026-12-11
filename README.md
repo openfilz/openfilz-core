@@ -221,7 +221,7 @@ OpenFilz provides **5 official SDKs** auto-generated from the OpenAPI specificat
 <tr>
 <td align="center"><sub>Java 25+</sub></td>
 <td align="center"><sub>Java 25+ / Spring 3+</sub></td>
-<td align="center"><sub>Node.js 18+</sub></td>
+<td align="center"><sub>Node.js 22+</sub></td>
 <td align="center"><sub>Python 3.9+</sub></td>
 <td align="center"><sub>.NET 8.0+</sub></td>
 </tr>

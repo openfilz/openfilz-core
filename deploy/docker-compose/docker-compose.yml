@@ -111,6 +111,9 @@ services:
       TUS_CHUNK_SIZE: ${TUS_CHUNK_SIZE:-52428800}
       TUS_UPLOAD_EXPIRATION: ${TUS_UPLOAD_EXPIRATION:-86400000}
       TUS_CLEANUP_INTERVAL: ${TUS_CLEANUP_INTERVAL:-3600000}
+      # Multipart uploads (-1 = no limit, quotas apply; a size such as 2GB sets a ceiling per file part)
+      OPENFILZ_MULTIPART_MAX_PART_SIZE: ${OPENFILZ_MULTIPART_MAX_PART_SIZE:--1}
+      OPENFILZ_MULTIPART_MAX_PARTS: ${OPENFILZ_MULTIPART_MAX_PARTS:--1}
 
       # MCP server — external AI agents over POST /mcp (see docs/mcp.md).
       # authorization-server-url falls back to KEYCLOAK_REALM_URL in application.yml.

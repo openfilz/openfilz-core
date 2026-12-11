@@ -315,5 +315,5 @@ data.searchDocuments.documents.forEach(doc => {
 
 ## Requirements
 
-- Node.js 18+
+- Node.js 22+
 - axios (peer dependency)

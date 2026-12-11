@@ -3,6 +3,8 @@ package org.openfilz.dms.exception;
 import io.modelcontextprotocol.spec.McpError;
 import io.modelcontextprotocol.spec.McpSchema;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.core.codec.DecodingException;
+import org.springframework.core.io.buffer.DataBufferLimitException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.AccessDeniedException;
@@ -222,6 +224,28 @@ public class GlobalExceptionHandler {
         body.put("id", null);
         body.put("error", jsonRpcError);
         return Mono.just(ResponseEntity.status(HttpStatus.BAD_REQUEST).body(body));
+    }
+
+    /**
+     * A multipart request over the reader's limits ({@code spring.webflux.multipart.max-disk-usage-per-part},
+     * {@code max-parts}): the part reader fails with {@link DataBufferLimitException} for a part too large and
+     * with {@link DecodingException} "Too many parts" for a request with too many parts. Both are the client's
+     * request, not a server fault. Any other raw {@link DecodingException} reaching here is a malformed
+     * multipart body (a decoding error of a JSON body arrives wrapped in a {@code ServerWebInputException}).
+     */
+    @ExceptionHandler(DataBufferLimitException.class)
+    public Mono<ResponseEntity<ErrorResponse>> handleDataBufferLimit(DataBufferLimitException ex) {
+        log.warn("Request part over the limit: {}", ex.getMessage());
+        return Mono.just(ResponseEntity.status(HttpStatus.CONTENT_TOO_LARGE)
+                .body(new ErrorResponse(HttpStatus.CONTENT_TOO_LARGE.value(), ex.getMessage(), OpenFilzException.FILE_SIZE_EXCEEDED)));
+    }
+
+    @ExceptionHandler(DecodingException.class)
+    public Mono<ResponseEntity<ErrorResponse>> handleDecoding(DecodingException ex) {
+        HttpStatus status = ex.getMessage() != null && ex.getMessage().startsWith("Too many parts")
+                ? HttpStatus.CONTENT_TOO_LARGE : HttpStatus.BAD_REQUEST;
+        log.warn("Request body refused ({}): {}", status.value(), ex.getMessage());
+        return Mono.just(ResponseEntity.status(status).body(new ErrorResponse(status.value(), ex.getMessage())));
     }
 
     @ExceptionHandler(Throwable.class)

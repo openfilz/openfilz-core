@@ -69,11 +69,11 @@ jobs:
           distribution: 'temurin'
           cache: maven
 
-      - name: Set up Node.js 24
+      - name: Set up Node.js 26
         uses: actions/setup-node@v6
         with:
-          node-version: '24'
-      # Node 24.18+ bundles npm 11.16+, which already satisfies OIDC Trusted Publishing
+          node-version: '26'
+      # Node 26 (LTS) bundles npm 11.21+, which already satisfies OIDC Trusted Publishing
       # (needs npm >= 11.5.1). We intentionally do NOT run `npm install -g npm@latest`:
       # its self-upgrade currently ships a tree whose bundled `sigstore` is missing, so
       # `npm publish` provenance dies with "Cannot find module 'sigstore'" (npm/cli#9722).
