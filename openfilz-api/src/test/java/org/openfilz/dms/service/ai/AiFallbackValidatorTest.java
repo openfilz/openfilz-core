@@ -60,9 +60,14 @@ class AiFallbackValidatorTest {
     @DisplayName("spring.ai.openai.chat.api=responses starts, with a warning saying it is not supported")
     void warnsOnTheResponsesApi(CapturedOutput output) {
         environment.setProperty("spring.ai.openai.chat.api", "responses");
+        environment.setProperty("spring.ai.openai.api-key", "sk-never-logged");
 
-        assertThatCode(validator::checkOpenAiChatApi).doesNotThrowAnyException();
+        // Through run(), as at startup: the deployment starts, AI on or off
+        assertThatCode(this::validate).doesNotThrowAnyException();
         assertThat(output).contains("[AI] spring.ai.openai.chat.api=responses is NOT supported by OpenFilz");
+        // ... and says why: what OpenFilz builds itself stays on Chat Completions
+        assertThat(output).contains("personal API keys, the fallback chain and the insights model keep using Chat Completions");
+        assertThat(output).doesNotContain("sk-never-logged");
     }
 
     @Test

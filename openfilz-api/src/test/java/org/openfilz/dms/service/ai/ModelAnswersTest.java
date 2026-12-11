@@ -73,8 +73,11 @@ class ModelAnswersTest {
     @DisplayName("a cut answer without reasoning logs the warning as it always read")
     void cutAnswerWithoutReasoning_unchangedWarning(CapturedOutput output) {
         assertThat(ModelAnswers.reasoning(response("MAX_TOKENS"))).isEmpty();
-        ModelAnswers.text(response("MAX_TOKENS"), "AUTOFILE", 512);
-        assertThat(output).contains("[AUTOFILE] the model stopped at the 512-token answer cap (15 visible character(s)) — a thinking model");
+        assertThat(ModelAnswers.text(response("MAX_TOKENS"), "AUTOFILE", 512)).isEqualTo("{\"target\": \"Inv");
+        // The whole line, word for word what it was before the reasoning figures existed
+        assertThat(output).contains("[AUTOFILE] the model stopped at the 512-token answer cap (15 visible character(s)) — a thinking model "
+                + "counts its thoughts against that cap: raise openfilz.ai.max-answer-tokens or lower the model's thinking budget");
+        assertThat(output).doesNotContain("reasoning part(s)");
     }
 
     private static ChatResponse response(String finishReason) {
