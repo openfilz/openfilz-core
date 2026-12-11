@@ -8,6 +8,13 @@ spring:
   jackson:
     deserialization:
       fail-on-unknown-properties: false
+  webflux:
+    multipart:
+      # Spring Framework 7.1 / Boot 4.2 default to 1MB per part and 50 parts per request. Uploads are bounded by
+      # the quotas (openfilz.quota.*) instead, so the default here is no limit (-1); an operator may set a ceiling.
+      # Applied by WebFluxConfig (MultipartReaderLimits), since @EnableWebFlux keeps Boot's own customizer out.
+      max-disk-usage-per-part: ${OPENFILZ_MULTIPART_MAX_PART_SIZE:-1}
+      max-parts: ${OPENFILZ_MULTIPART_MAX_PARTS:-1}
   autoconfigure:
     exclude:
       - org.springframework.ai.vectorstore.pgvector.autoconfigure.PgVectorStoreAutoConfiguration

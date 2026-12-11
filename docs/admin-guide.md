@@ -489,6 +489,18 @@ version starts a new editing session.
 | `openfilz.tus.upload-expiration-period` / `TUS_UPLOAD_EXPIRATION` | `86400000` (24h) | Abandoned upload TTL (ms) |
 | `openfilz.tus.cleanup-interval` / `TUS_CLEANUP_INTERVAL` | `3600000` (1h) | Cleanup sweep interval (ms) |
 
+### Multipart uploads
+
+Direct uploads (`/documents/upload`, `/upload-multiple`, `/replace-content`) are multipart requests. Since
+Spring Boot 4.2 the framework limits them to 1 MB per part and 50 parts unless told otherwise; OpenFilz sets no
+limit by default and lets the quotas decide. A part is written to a temporary file before any quota check, so an
+operator who wants a ceiling upstream sets one here (an over-limit request answers 413).
+
+| Property | Default | Description |
+|----------|---------|-------------|
+| `spring.webflux.multipart.max-disk-usage-per-part` / `OPENFILZ_MULTIPART_MAX_PART_SIZE` | `-1` (no limit) | Largest file part of a request (`2GB`, `500MB`...) |
+| `spring.webflux.multipart.max-parts` / `OPENFILZ_MULTIPART_MAX_PARTS` | `-1` (no limit) | Most parts in one request; a multi-file upload sends one part per file plus its fields |
+
 Uploads in progress are kept in the main storage under the `_tus/` prefix (a folder of the local
 base path, or objects of the bucket) — there is no separate temporary directory. The quotas are
 checked when the upload is created (against its declared `Upload-Length`) and again at finalize; a

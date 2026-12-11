@@ -32,7 +32,7 @@ import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.content.Media;
-import org.springframework.ai.reader.tika.TikaDocumentReader;
+import org.springframework.ai.reader.ExtractedTextFormatter;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
 import org.springframework.context.annotation.Lazy;
@@ -1946,11 +1946,15 @@ public class DocumentAiTools {
             return null;
         }
         try {
-            var tikaDocuments = new TikaDocumentReader(resource).get();
-            if (tikaDocuments == null || tikaDocuments.isEmpty()) {
-                return null;
+            // Tika directly, as Spring AI's TikaDocumentReader did (auto-detect parser, unlimited body handler,
+            // then its default text formatter, which drops the runs of blank lines): that reader is built
+            // against Tika 4 since Spring AI 2.1, while the indexer pins Tika 3
+            var handler = new org.apache.tika.sax.BodyContentHandler(-1);
+            try (var stream = resource.getInputStream()) {
+                TikaParser.INSTANCE.parse(stream, handler,
+                        new org.apache.tika.metadata.Metadata(), new org.apache.tika.parser.ParseContext());
             }
-            String fullText = tikaDocuments.stream().map(d -> d.getText()).collect(Collectors.joining("\n\n"));
+            String fullText = ExtractedTextFormatter.defaults().format(handler.toString());
             if (fullText == null || fullText.isBlank()) {
                 return null;
             }
@@ -1960,6 +1964,14 @@ public class DocumentAiTools {
             log.debug("[AI-TOOL] no extractable text from {}: {}", resource, e.getMessage());
             return null;
         }
+    }
+
+    /**
+     * One parser for every extraction: building an {@code AutoDetectParser} loads Tika's whole configuration
+     * (every parser and detector on the classpath), and the instance is thread-safe. Created on first use.
+     */
+    private static final class TikaParser {
+        static final org.apache.tika.parser.AutoDetectParser INSTANCE = new org.apache.tika.parser.AutoDetectParser();
     }
 
     /** Absolute download URL for a document, against the configured public API base. */

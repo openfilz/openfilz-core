@@ -3,13 +3,21 @@ package org.openfilz.dms.exception;
 import io.modelcontextprotocol.spec.McpError;
 import io.modelcontextprotocol.spec.McpSchema;
 import org.junit.jupiter.api.Test;
+import org.springframework.core.ResolvableType;
+import org.springframework.core.codec.DecodingException;
+import org.springframework.core.io.buffer.DataBufferLimitException;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.codec.multipart.DefaultPartHttpMessageReader;
+import org.springframework.http.codec.multipart.Part;
+import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.validation.BindingResult;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.support.WebExchangeBindException;
 import reactor.test.StepVerifier;
 
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -237,5 +245,91 @@ class GlobalExceptionHandlerTest {
                     return true;
                 })
                 .verifyComplete();
+    }
+
+    // ---- multipart reader refusals: 413 / 400 only when the reader itself raised them ----
+
+    private static final String TWO_PARTS = """
+            --b\r
+            Content-Disposition: form-data; name="file"; filename="a.txt"\r
+            Content-Type: text/plain\r
+            \r
+            %s\r
+            --b\r
+            Content-Disposition: form-data; name="file"; filename="b.txt"\r
+            Content-Type: text/plain\r
+            \r
+            second\r
+            --b--\r
+            """;
+
+    /** The error the real multipart reader raises for this body, so the test follows the framework's own stack. */
+    private static Throwable readerError(DefaultPartHttpMessageReader reader, String body) {
+        MockServerHttpRequest request = MockServerHttpRequest.post("/")
+                .contentType(MediaType.parseMediaType("multipart/form-data; boundary=b"))
+                .body(body);
+        Throwable[] error = new Throwable[1];
+        StepVerifier.create(reader.read(ResolvableType.forClass(Part.class), request, Collections.emptyMap())
+                        .flatMap(part -> part.content().then()))
+                .consumeErrorWith(e -> error[0] = e)
+                .verify();
+        return error[0];
+    }
+
+    @Test
+    void handleDecoding_tooManyParts_returns413() {
+        DefaultPartHttpMessageReader reader = new DefaultPartHttpMessageReader();
+        reader.setMaxParts(1);
+        DecodingException ex = (DecodingException) readerError(reader, TWO_PARTS.formatted("first"));
+
+        StepVerifier.create(handler.handleDecoding(ex))
+                .expectNextMatches(response -> {
+                    assertEquals(HttpStatus.CONTENT_TOO_LARGE, response.getStatusCode());
+                    assertTrue(response.getBody().message().startsWith("Too many parts"));
+                    return true;
+                })
+                .verifyComplete();
+    }
+
+    @Test
+    void handleDecoding_partTooLarge_returns413FileSizeExceeded() {
+        DefaultPartHttpMessageReader reader = new DefaultPartHttpMessageReader();
+        reader.setMaxInMemorySize(16);
+        reader.setMaxDiskUsagePerPart(64);
+        DataBufferLimitException ex = (DataBufferLimitException) readerError(reader, TWO_PARTS.formatted("x".repeat(4096)));
+
+        StepVerifier.create(handler.handleDataBufferLimit(ex))
+                .expectNextMatches(response -> {
+                    assertEquals(HttpStatus.CONTENT_TOO_LARGE, response.getStatusCode());
+                    assertEquals(OpenFilzException.FILE_SIZE_EXCEEDED, response.getBody().error());
+                    return true;
+                })
+                .verifyComplete();
+    }
+
+    @Test
+    void handleDecoding_malformedMultipart_returns400() {
+        DecodingException ex = (DecodingException) readerError(new DefaultPartHttpMessageReader(), "no boundary here");
+
+        StepVerifier.create(handler.handleDecoding(ex))
+                .expectNextMatches(response -> response.getStatusCode() == HttpStatus.BAD_REQUEST)
+                .verifyComplete();
+    }
+
+    @Test
+    void handleDecoding_notFromTheMultipartReader_returns500WithoutTheMessage() {
+        // What a WebClient call raises while serving a request: an upstream answer that cannot be decoded, or is too large
+        List<reactor.core.publisher.Mono<org.springframework.http.ResponseEntity<GlobalExceptionHandler.ErrorResponse>>> answers = List.of(
+                handler.handleDecoding(new DecodingException("JSON decoding error: Unexpected token 'upstream-secret'")),
+                handler.handleDataBufferLimit(new DataBufferLimitException("Exceeded limit on max bytes to buffer : 262144")));
+        for (var answer : answers) {
+            StepVerifier.create(answer)
+                    .expectNextMatches(response -> {
+                        assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, response.getStatusCode());
+                        assertEquals("An unexpected error occurred. Please try again later.", response.getBody().message());
+                        return true;
+                    })
+                    .verifyComplete();
+        }
     }
 }

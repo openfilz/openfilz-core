@@ -164,6 +164,13 @@ tus:
   uploadExpiration: 86400000   # 24 h
   cleanupInterval: 3600000     # 1 h
 
+# Multipart uploads (POST /documents/upload, upload-multiple, replace-content).
+# "-1" = no limit (the quotas apply); a size such as "2GB" caps each file part,
+# a number caps the parts of one request (one part per file in a multi-upload).
+multipart:
+  maxPartSize: "-1"
+  maxParts: "-1"
+
 # MCP server — external AI agents over POST /mcp (Claude, Cursor, n8n…; see
 # docs/mcp.md). OAuth discovery advertises the PUBLIC realm URL to MCP hosts
 # (they sit outside the cluster — never auth.realmInternalUrl); empty falls
