@@ -139,12 +139,23 @@ public class AiModelProviderEnvironmentPostProcessor implements EnvironmentPostP
     /** Canonical provider token of the managed gateway (same as {@code AiFallbackChain.OPENFILZ_CLOUD}). */
     static final String OPENFILZ_CLOUD = "openfilz-cloud";
 
-    /** Model kinds OpenFilz never uses; left enabled they would build clients we don't need. */
+    /**
+     * Model kinds OpenFilz never uses; left enabled they would build clients we don't need.
+     * <p>
+     * {@code decision} arrived with Spring AI 2.1: its Ollama and OpenAI auto-configurations
+     * ({@code OllamaDecisionAutoConfiguration}, {@code OpenAiDecisionAutoConfiguration}) match a
+     * missing selector, so without this entry every deployment, AI on or off, built two
+     * {@code DecisionModel}s nobody calls, and a native image compiled them in. Should a
+     * decision-based category classifier ever ship, it builds its model programmatically, like the
+     * personal chat models, and this selector stays {@code none}. An explicit value still wins on a
+     * JVM image; on a native image the selector is frozen at {@code process-aot}.
+     */
     private static final String[] UNUSED_SELECTORS = {
             "spring.ai.model.image",
             "spring.ai.model.moderation",
             "spring.ai.model.audio.speech",
-            "spring.ai.model.audio.transcription"
+            "spring.ai.model.audio.transcription",
+            "spring.ai.model.decision"
     };
 
     private static final String NONE = "none";

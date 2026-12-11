@@ -1,10 +1,13 @@
 package org.openfilz.dms.service.ai;
 
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.part.ReasoningPart;
 import org.springframework.ai.chat.metadata.ChatGenerationMetadata;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 
+import java.util.List;
 import java.util.Locale;
 
 /**
@@ -43,12 +46,37 @@ public final class ModelAnswers {
             }
         }
         if (truncated(response)) {
-            log.warn("[{}] the model stopped at the {}-token answer cap ({} visible character(s)) — a thinking model "
+            log.warn("[{}] the model stopped at the {}-token answer cap ({} visible character(s){}) — a thinking model "
                             + "counts its thoughts against that cap: raise openfilz.ai.max-answer-tokens or lower the "
                             + "model's thinking budget",
-                    tag, cap, text.length());
+                    tag, cap, text.length(), reasoning(response));
         }
         return text.toString();
+    }
+
+    /**
+     * What the model spent on thinking, for the truncation warning: {@code ", 2 reasoning part(s), 3480
+     * reasoning character(s)"}, or nothing when the provider returned no {@link ReasoningPart} (the
+     * warning then reads as it always did). A part may carry an opaque payload only (a Gemini thought
+     * signature, an encrypted block): it counts as a part with no characters, hence the two numbers.
+     */
+    static String reasoning(ChatResponse response) {
+        int parts = 0;
+        long characters = 0;
+        for (Generation generation : response.getResults()) {
+            if (generation == null || !(generation.getOutput() instanceof AssistantMessage message)) {
+                continue;
+            }
+            List<ReasoningPart> reasoning = message.getReasoning();
+            if (reasoning == null) {
+                continue;
+            }
+            for (ReasoningPart part : reasoning) {
+                parts++;
+                characters += part.text() == null ? 0 : part.text().length();
+            }
+        }
+        return parts == 0 ? "" : ", " + parts + " reasoning part(s), " + characters + " reasoning character(s)";
     }
 
     /** True when any generation ended because the output limit was reached, whatever the provider calls it. */

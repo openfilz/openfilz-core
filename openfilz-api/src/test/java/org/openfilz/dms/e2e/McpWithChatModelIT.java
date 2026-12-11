@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import org.openfilz.dms.service.mcp.DocumentAiToolsContributor;
 import org.openfilz.dms.service.mcp.McpToolCallbackProvider;
 import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.decision.DecisionModel;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.ApplicationContext;
@@ -83,6 +84,14 @@ public class McpWithChatModelIT extends AbstractMcpIT {
                         take effect, so this regression test is vacuous. Do not delete it: make \
                         the selector work.""")
                 .isNotEmpty();
+    }
+
+    @Test
+    @DisplayName("a full context with a chat model builds no Spring AI 2.1 decision model")
+    void noDecisionModelBean() {
+        // Complements DecisionModelSelectorTest, which runs the post-processor's AI-on branch:
+        // here the selectors come from @DynamicPropertySource, which the post-processor cannot see.
+        assertThat(applicationContext.getBeanNamesForType(DecisionModel.class)).isEmpty();
     }
 
     @Test
