@@ -648,6 +648,25 @@ wrong subject folder (the relative floor alone: 32 % and 6 %), while being the o
 never files into a grab-bag — a by-subject library is legitimately mixed by kind, which the
 similarity judgement (67 % abstain) does not see either.
 
+**A decision model** (Spring AI 2.1 `DecisionModel`, measured 2026-12-12): `bench.decision=d1-omni:600m`
+asks the local Ollama one choice question over the closed list (`POST /v1/systemone`, a probability
+per category, no generated text; `DecisionCategoryClassifier` in the test sources). Both corpora
+were rebuilt for this run (the earlier ones were not kept), so every row was measured again on them,
+Ollama 0.40.21 on a CPU:
+
+| corpus | prototype (no prefix, T = 0.02) | learned, nearest centroid | `d1-omni:600m` | latency / document (`d1-omni`) |
+|---|---|---|---|---|
+| clean, 48 synthetic documents of 8 kinds, EN + FR | 81.3 % | 87.5 % | 87.5 % | 0.71 s |
+| real library, 53 readable files of 6 kinds | 56.6 % | 94.3 % | 43.4 % with a 6 000-character head, 62.3 % with 2 000 | 3.1 s, 1.65 s |
+
+The model holds 2.9 GB in Ollama at its default 16k context. It is a little better than the
+descriptions on clean text, worse or barely better on real documents, 6 to 20 times slower
+than an embedding (36 ms and 265 ms per document on the two corpora) and far below what the library teaches itself. It does not reach the bar set
+for a product mode (at least 15 points above the prototype on the real library, under 1 s per
+document, under 2 GB), so OpenFilz has no `decision` classifier mode. Its licence (LFM Open License
+v1.0) would also limit it: free commercial use stops at 10 M$ of revenue, affiliates included, and
+does not extend to a customer's own use.
+
 The uncapped small model was the "Ollama is too slow" of the early trials: at temperature 0 it
 looped on the JSON contract until its context shifted (22 000 tokens on one document); every
 model call now passes `maxTokens(openfilz.ai.max-answer-tokens)` (`OPENFILZ_AI_MAX_ANSWER_TOKENS`,
@@ -665,7 +684,7 @@ mvn -pl openfilz-api test -Dtest=CategoryClassifierBenchmark -Dsurefire.failIfNo
 ```
 
 `bench.ollama.url`, `bench.embedding`, `bench.prefixes` (`|`-separated), `bench.temperatures`,
-`bench.categories`, `bench.max-chars`, `bench.limit` tune it (system properties or the same names
+`bench.categories`, `bench.max-chars`, `bench.limit`, `bench.decision` tune it (system properties or the same names
 as upper-snake environment variables); the Google key comes from `GOOGLE_API_KEY` and is never
 printed. Read the auto-mode curve to pick `min-confidence`: the threshold where the kept share is
 high and its accuracy matches the model's is the one to configure.
