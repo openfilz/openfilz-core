@@ -49,7 +49,7 @@ import static org.springframework.test.context.TestConstructor.AutowireMode.ALL;
 public class DocumentVersioningChecksumIT extends TestContainersBaseConfig {
 
     @Container
-    static MinIOContainer minio = new MinIOContainer(DockerImageName.parse("ghcr.io/openfilz/minio:RELEASE.2026-12-10T19-06-49Z").asCompatibleSubstituteFor("minio/minio"));
+    static MinIOContainer minio = new MinIOContainer(DockerImageName.parse("ghcr.io/openfilz/minio:RELEASE.2026-12-14T00-10-59Z").asCompatibleSubstituteFor("minio/minio"));
 
     private final DocumentRepository documentRepository;
     private final SaveDocumentService saveDocumentService;
