@@ -12,7 +12,7 @@ import org.testcontainers.utility.DockerImageName;
 public class OnlyOfficeEditorConflictVersionedIT extends OnlyOfficeEditorConflictIT {
 
     @Container
-    static MinIOContainer minio = new MinIOContainer(DockerImageName.parse("ghcr.io/openfilz/minio:RELEASE.2026-12-10T19-06-49Z")
+    static MinIOContainer minio = new MinIOContainer(DockerImageName.parse("ghcr.io/openfilz/minio:RELEASE.2026-12-14T00-10-59Z")
             .asCompatibleSubstituteFor("minio/minio"));
 
     public OnlyOfficeEditorConflictVersionedIT(WebTestClient webTestClient, JacksonJsonEncoder customJacksonJsonEncoder) {

@@ -190,8 +190,8 @@ refuses every token.
 Limits:
 
 - **The server logs `getTenantLicense error: missing "multitenancy" or "alias" field`** on each request.
-  The Community image has no licence for this mode and only logs it: tested on 9.4.0.1, and the licence
-  source is unchanged in 10.0.0.1. A later version could enforce it, so re-test before moving
+  The Community image has no licence for this mode and only logs it: tested on 9.4.0.1 and 10.0.0.1
+  (the `license` command still answers success, without `multitenancy`). A later version could enforce it, so re-test before moving
   `images.onlyoffice`. If it does, the way back is `onlyoffice.tenancy.enabled=false` and one shared
   secret.
 - Isolation is between secrets and working files. All tenants still share the process.

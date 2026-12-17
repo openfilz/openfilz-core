@@ -94,7 +94,7 @@ public class OnlyOfficeEnd2EndIT extends TestContainersKeyCloakConfig {
      */
     @Container
     static GenericContainer<?> onlyOfficeServer = new GenericContainer<>(
-            DockerImageName.parse("onlyoffice/documentserver:latest"))
+            DockerImageName.parse("onlyoffice/documentserver:10.0.0.1"))
             .withNetwork(network)
             .withNetworkAliases("onlyoffice")
             .withExposedPorts(80)

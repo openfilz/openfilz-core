@@ -453,7 +453,7 @@ services:
   # OnlyOffice Document Server
   # =============================================================================
   onlyoffice:
-    image: onlyoffice/documentserver:latest
+    image: onlyoffice/documentserver:10.0.0.1
     restart: unless-stopped
     environment:
       JWT_ENABLED: "true"
