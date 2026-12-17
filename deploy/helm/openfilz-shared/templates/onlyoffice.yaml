@@ -81,6 +81,24 @@ spec:
       containers:
         - name: onlyoffice
           image: {{ .Values.images.onlyoffice }}
+          # Ad blockers (EasyPrivacy matches "/analytics.js") block web-apps/apps/common/Analytics.js, and
+          # every editor's app.js requires it as a hard dependency: the editor then hangs on "Loading
+          # editor..." with no error. Serve the same module under a neutral name before the stock start
+          # script runs. Best effort and idempotent; the start script then regenerates the cache hash in
+          # the asset URLs and the .gz copies, so browsers (and the editor's service worker) fetch the
+          # patched app.js. An app.js is rewritten only once the copy exists, or it would name a missing
+          # file. The log line counts the editors patched: 6 on 9.4.0.1. OnlyOffice 10.0 no longer ships
+          # Analytics.js, so there it reads 0 and nothing needs patching; on a 9.x image, 0 means the hang
+          # is back. Needs the image's own root user (see podSecurityContext).
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              A=/var/www/onlyoffice/documentserver/web-apps/apps
+              if [ -f "$A/common/Analytics.js" ] && cp -f "$A/common/Analytics.js" "$A/common/ofz-shim.js"; then
+                grep -rlE --include=app.js "['\"]common/Analytics['\"]" "$A" | xargs -r sed -i "s#\(['\"]\)common/Analytics\(['\"]\)#\1common/ofz-shim\2#g"
+              fi
+              echo "openfilz: $(grep -rl --include=app.js 'common/ofz-shim' "$A" | wc -l) editor(s) load Analytics.js under a neutral name"
+              exec /app/ds/run-document-server.sh
           ports:
             - name: http
               containerPort: 80
