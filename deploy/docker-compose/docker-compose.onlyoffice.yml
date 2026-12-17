@@ -11,7 +11,7 @@ services:
   # OnlyOffice Document Server
   # =============================================================================
   onlyoffice:
-    image: onlyoffice/documentserver:latest
+    image: onlyoffice/documentserver:10.0.0.1
     container_name: openfilz-onlyoffice
     restart: unless-stopped
     environment:

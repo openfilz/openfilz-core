@@ -39,7 +39,7 @@ images:
   opensearch: opensearchproject/opensearch:3.10.0
   gotenberg: gotenberg/gotenberg:8
   # Pinned: the tenancy below is checked against this version, re-test it before moving.
-  onlyoffice: onlyoffice/documentserver:9.4.0.1
+  onlyoffice: onlyoffice/documentserver:10.0.0.1
   onlyofficeTenantSync: busybox:1.37.0
   onlyofficeRouter: nginxinc/nginx-unprivileged:1.29.8-alpine
   pullPolicy: Always
