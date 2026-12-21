@@ -54,7 +54,7 @@ import static org.springframework.test.context.TestConstructor.AutowireMode.ALL;
 public class MinioChecksumVersioningIT extends TestContainersBaseConfig {
 
     @Container
-    static MinIOContainer minio = new MinIOContainer(DockerImageName.parse("ghcr.io/openfilz/minio:RELEASE.2026-12-14T00-10-59Z").asCompatibleSubstituteFor("minio/minio"));
+    static MinIOContainer minio = new MinIOContainer(DockerImageName.parse("ghcr.io/openfilz/minio:RELEASE.2026-12-21T00-09-29Z").asCompatibleSubstituteFor("minio/minio"));
 
     @Autowired
     private DatabaseClient databaseClient;
