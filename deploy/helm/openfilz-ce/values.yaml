@@ -149,7 +149,7 @@ backup:
   retentionDays: 30
   podSecurityContext: {}       # job pods (pg_dump + mc upload)
   images:
-    mc: ghcr.io/openfilz/minio:RELEASE.2026-12-14T00-10-59Z   # openfilz MinIO image (minio + mc + sh), see deploy/docker/minio
+    mc: ghcr.io/openfilz/minio:RELEASE.2026-12-21T00-09-29Z   # openfilz MinIO image (minio + mc + sh), see deploy/docker/minio
   s3:
     endpoint: https://s3.fr-par.scw.cloud
     bucket: ""
