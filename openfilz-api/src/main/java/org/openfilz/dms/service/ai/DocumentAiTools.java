@@ -1592,11 +1592,15 @@ public class DocumentAiTools {
             }
             parentId = folder.document().getId();
         }
-        List<UUID> ids = blockWithAuth(documentService
+        // The permission check comes after the search, never inside its pipeline: that runs on a
+        // database driver thread, where the blocking canRead is refused.
+        List<UUID> matches = blockWithAuth(documentService
                 .searchDocumentIdsByMetadata(new SearchByMetadataRequest(null, docType, parentId, null, criteria))
-                .filter(this::canRead)
                 .collectList());
-        if (ids == null || ids.isEmpty()) {
+        Set<UUID> readable = matches == null || matches.isEmpty() ? Set.of()
+                : blockWithAuth(accessPolicy.readable(matches, userEmail));
+        List<UUID> ids = readable == null ? List.of() : matches.stream().filter(readable::contains).toList();
+        if (ids.isEmpty()) {
             return toolResult("searchByMetadata", "No documents match that metadata.");
         }
         StringBuilder out = new StringBuilder("Found %d matching document(s):\n".formatted(ids.size()));
