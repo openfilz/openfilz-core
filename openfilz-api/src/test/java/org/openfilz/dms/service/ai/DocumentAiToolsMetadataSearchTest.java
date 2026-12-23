@@ -2,6 +2,7 @@ package org.openfilz.dms.service.ai;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentMatchers;
 import org.openfilz.dms.config.AiProperties.Tools.DestructiveMode;
 import org.openfilz.dms.config.CommonProperties;
 import org.openfilz.dms.config.DownloadTokenProperties;
@@ -18,7 +19,10 @@ import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
 import java.time.Duration;
+import java.util.Collection;
+import java.util.List;
 import java.util.UUID;
+import java.util.stream.IntStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -70,11 +74,17 @@ class DocumentAiToolsMetadataSearchTest {
     }
 
     private String search(AiAccessPolicy policy) {
+        return search(policy, List.of(first, hidden, last), List.of(first, hidden, last));
+    }
+
+    /** The search returns {@code matches}; the repository holds {@code stored} and answers in reverse order. */
+    private String search(AiAccessPolicy policy, List<Document> matches, List<Document> stored) {
         when(documentService.searchDocumentIdsByMetadata(any()))
-                .thenReturn(Flux.just(first.getId(), hidden.getId(), last.getId()).publishOn(Schedulers.parallel()));
-        for (Document document : new Document[]{first, hidden, last}) {
-            when(repository.findById(document.getId())).thenReturn(Mono.just(document));
-        }
+                .thenReturn(Flux.fromIterable(matches).map(Document::getId).publishOn(Schedulers.parallel()));
+        when(repository.findAllById(ArgumentMatchers.<Iterable<UUID>>any())).thenAnswer(call -> {
+            Collection<UUID> ids = call.getArgument(0);
+            return Flux.fromIterable(stored.reversed()).filter(document -> ids.contains(document.getId()));
+        });
         return new DocumentAiTools(
                 documentService, repository, mock(StorageService.class), mock(AiDocumentQueryService.class),
                 null, policy, (authentication, capability) -> true,
@@ -92,7 +102,27 @@ class DocumentAiToolsMetadataSearchTest {
 
         assertThat(result).contains("Found 2 matching document(s)").doesNotContain("hidden.png")
                 .containsSubsequence("first.png", "last.png");
-        verify(repository, never()).findById(hidden.getId());
+        verify(repository).findAllById(List.of(first.getId(), last.getId()));
+    }
+
+    @Test
+    @DisplayName("the names of the first 50 matches are loaded in one query, listed in the order of the search")
+    void loadsTheNamesInOneQuery() {
+        List<Document> matches = IntStream.range(0, 60).mapToObj(i -> file("file-%02d.png".formatted(i))).toList();
+
+        String result = search(asyncPolicy(hidden.getId()), matches, matches);
+
+        assertThat(result).contains("Found 60 matching document(s)").doesNotContain("file-50.png")
+                .containsSubsequence(matches.stream().limit(50).map(Document::getName).toList());
+        verify(repository).findAllById(matches.stream().limit(50).map(Document::getId).toList());
+        verify(repository, never()).findById(any(UUID.class));
+    }
+
+    @Test
+    @DisplayName("a match deleted since the search is left out of the list")
+    void skipsADocumentDeletedSinceTheSearch() {
+        assertThat(search(asyncPolicy(hidden.getId()), List.of(first, last), List.of(last)))
+                .contains("last.png").doesNotContain("first.png").doesNotContain("null");
     }
 
     @Test

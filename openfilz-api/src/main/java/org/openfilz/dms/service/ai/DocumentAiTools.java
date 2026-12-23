@@ -1604,8 +1604,11 @@ public class DocumentAiTools {
             return toolResult("searchByMetadata", "No documents match that metadata.");
         }
         StringBuilder out = new StringBuilder("Found %d matching document(s):\n".formatted(ids.size()));
-        for (UUID id : ids.stream().limit(50).toList()) {
-            Document doc = blockWithAuth(documentRepository.findById(id));
+        // One query for all the names; it returns them in no particular order, so the lines follow the ids
+        List<UUID> shown = ids.stream().limit(50).toList();
+        Map<UUID, Document> documents = blockWithAuth(documentRepository.findAllById(shown).collectMap(Document::getId));
+        for (UUID id : shown) {
+            Document doc = documents.get(id);
             if (doc != null) {
                 out.append("- ").append(doc.getName()).append(" (").append(doc.getId()).append(")\n");
             }
